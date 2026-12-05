@@ -1,0 +1,12 @@
+{
+  "status": 200,
+  "headers": {
+    "Content-Type": "application/json; charset=utf-8",
+    "X-TVBox-Version": "5.9.0"
+  },
+  "body": {
+    "ok": true,
+    "panel": "影視",
+    "version": "5.9.0"
+  }
+}

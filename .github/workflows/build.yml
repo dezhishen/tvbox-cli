@@ -1,0 +1,109 @@
+name: build
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Test
+        run: |
+          go test ./...
+          go vet ./...
+          go build ./...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Build archive
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          version="dev-${GITHUB_SHA::7}"
+          ext=""
+          if [ "${GOOS}" = "windows" ]; then
+            ext=".exe"
+          fi
+
+          rm -rf stage dist
+          mkdir -p stage dist
+
+          go build -trimpath \
+            -ldflags "-s -w -X github.com/dezhishen/tvbox-cli/cli.CLIVersion=${version}" \
+            -o "stage/tvctl${ext}" \
+            .
+          cp LICENSE stage/LICENSE
+          cp skills/tvbox-cli/SKILL.md stage/SKILL.md
+
+          archive="dist/tvctl_${version}_${GOOS}_${GOARCH}"
+          if [ "${GOOS}" = "windows" ]; then
+            (cd stage && zip -q -j "../${archive}.zip" "tvctl${ext}" LICENSE SKILL.md)
+          else
+            tar -czf "${archive}.tar.gz" -C stage "tvctl${ext}" LICENSE SKILL.md
+          fi
+          rm -rf stage
+
+      - name: Checksums
+        working-directory: dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          find . -maxdepth 1 -type f \( -name '*.tar.gz' -o -name '*.zip' \) \
+            -printf '%f\n' | sort | xargs sha256sum > checksums.txt
+
+      - name: Upload actions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvbox-cli-${{ matrix.goos }}-${{ matrix.goarch }}-${{ github.sha }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
+          if-no-files-found: error

@@ -1,0 +1,45 @@
+version: 2
+
+project_name: tvctl
+
+builds:
+  - id: tvctl
+    main: .
+    binary: tvctl
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X github.com/dezhishen/tvbox-cli/cli.CLIVersion={{ .Version }}
+
+archives:
+  - id: tvctl
+    # Compressed artifacts; the asset name is consumed by `tvctl update`.
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "tvctl_{{ .Os }}_{{ .Arch }}"
+    files:
+      - src: LICENSE
+        dst: LICENSE
+      - src: skills/tvbox-cli/SKILL.md
+        dst: SKILL.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+release:
+  github:
+    owner: dezhishen
+    name: tvbox-cli
+  draft: false
+  prerelease: auto

@@ -1,0 +1,6 @@
+/dist/
+/stage/
+/tvctl
+/tvbox-mock
+*.exe
+coverage.out

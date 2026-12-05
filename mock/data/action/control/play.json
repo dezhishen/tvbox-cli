@@ -1,0 +1,8 @@
+{
+  "status": 200,
+  "text": "OK",
+  "set": {
+    "state": 3,
+    "speed": 1.0
+  }
+}
