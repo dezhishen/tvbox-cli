@@ -191,7 +191,7 @@ JSON 输出跟随 **CLI 自己的版本**，不跟随 TVBox App 版本。内部�
 外部消费方只依赖以下字段：
 
 - `schema_version`：JSON 契约版本，当前 `1.0`；破坏性变更才会升主版本。
-- `cli_version`：CLI 版本，例如 `0.1.0`。
+- `cli_version`：CLI 版本，例如 `0.0.1`。
 
 顶层结构固定包含 `schema_version`、`cli_version`、`ok`、`command`、`data`、`error`。
 成功时 `error` 为 `null`；失败时 `data` 为 `null`。
@@ -201,7 +201,7 @@ JSON 输出跟随 **CLI 自己的版本**，不跟随 TVBox App 版本。内部�
 ```json
 {
   "schema_version": "1.0",
-  "cli_version": "0.1.0",
+  "cli_version": "0.0.1",
   "ok": true,
   "command": "status",
   "data": {
@@ -229,7 +229,7 @@ JSON 输出跟随 **CLI 自己的版本**，不跟随 TVBox App 版本。内部�
 ```json
 {
   "schema_version": "1.0",
-  "cli_version": "0.1.0",
+  "cli_version": "0.0.1",
   "ok": false,
   "command": "status",
   "data": null,
