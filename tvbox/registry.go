@@ -29,9 +29,12 @@ type Command struct {
 	Aliases []string
 	Usage   string
 	Summary string
-	// Local commands run without a TVBox host/Client, for example self-update.
+	// Local commands run without TVBox config/Client, for example self-update.
 	Local bool
-	Run   AdapterHandler
+	// NoClient resolves config but skips creating a TVBox Client, for commands
+	// such as `adb` that only need host/adb settings.
+	NoClient bool
+	Run      AdapterHandler
 }
 
 // Registry is the plugin injection point for adapters, version probes and CLI

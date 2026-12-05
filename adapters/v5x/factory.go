@@ -29,6 +29,7 @@ func (ModernFactory) Provides() tvbox.CapSet {
 	return tvbox.NewCapSet(
 		tvbox.CapStatus,
 		tvbox.CapControl,
+		tvbox.CapKey,
 		tvbox.CapSearch,
 		tvbox.CapRefresh,
 		tvbox.CapDanmaku,
@@ -38,6 +39,7 @@ func (ModernFactory) Create(transport *tvbox.Transport) tvbox.Adapter {
 	return &modernAdapter{
 		StatusCap:  NewStatusCap(transport),
 		ControlCap: NewControlCap(transport),
+		KeyCap:     NewKeyCap(transport),
 		SearchCap:  NewSearchCap(transport),
 		RefreshCap: NewRefreshCap(transport),
 		DanmakuCap: NewDanmakuCap(transport),
@@ -47,6 +49,7 @@ func (ModernFactory) Create(transport *tvbox.Transport) tvbox.Adapter {
 type modernAdapter struct {
 	*StatusCap
 	*ControlCap
+	*KeyCap
 	*SearchCap
 	*RefreshCap
 	*DanmakuCap

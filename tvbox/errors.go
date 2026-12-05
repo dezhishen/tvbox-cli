@@ -22,7 +22,24 @@ var (
 	ErrNoCommand       = errors.New("tvbox: unknown command")
 	ErrConfig          = errors.New("tvbox: config error")
 	ErrUpdate          = errors.New("tvbox: update failed")
+	ErrADB             = errors.New("tvbox: adb failure")
 )
+
+// ADBError wraps a local adb/device failure.
+type ADBError struct {
+	Op  string
+	Err error
+}
+
+func (e *ADBError) Error() string {
+	if e.Op == "" {
+		return fmt.Sprintf("tvbox: adb failure: %v", e.Err)
+	}
+	return fmt.Sprintf("tvbox: adb %s failed: %v", e.Op, e.Err)
+}
+
+func (e *ADBError) Is(target error) bool { return target == ErrADB }
+func (e *ADBError) Unwrap() error        { return e.Err }
 
 // UpdateError wraps a self-update failure (GitHub API, download, checksum or
 // executable replacement).

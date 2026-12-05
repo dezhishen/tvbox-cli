@@ -1,7 +1,9 @@
 # TVBox 远程控制 SDK
 
 Go 实现。核心事实：电视上的 FongMi TVBox 自带 HTTP 服务（端口 9978 起），
-**播放状态与控制都能走 HTTP**，不需要 adb、不需要外部采集站。旧 Python 参考实现已移除。
+**播放状态与控制都能走 HTTP**，不需要外部采集站。旧 Python 参考实现已移除。
+ADB 是可选增强：开启后能读取搜索结果、按关键字/序号选片；不开启仍可用
+`/remote/key` 模拟方向键。
 
 ## 先读哪份
 
@@ -45,11 +47,22 @@ sudo install -m 0755 tvctl /usr/local/bin/tvctl
 ./tvctl -host 192.168.6.145 -json status
 ./tvctl -host 192.168.6.145 doctor
 
+# 可选：配置 ADB；没有 adb 时加 --download
+./tvctl adb setup --host 192.168.6.145
+./tvctl -host 192.168.6.145 search 犬夜叉
+./tvctl -host 192.168.6.145 play-result index 1
+./tvctl -host 192.168.6.145 play-result keyword 犬夜叉
+
 # 配置文件（默认 $HOME/tvbox-cli/config.yaml）
 cat > ~/tvbox-cli/config.yaml <<'YAML'
 host: 192.168.6.145
 timeout: 5s
 json: false
+adb:
+  enabled: true
+  path: adb
+  host: 192.168.6.145
+  port: 5555
 YAML
 ./tvctl status
 ./tvctl -c ./other.yaml status
@@ -72,6 +85,7 @@ go run ./cmd/tvbox-mock --port 19978
 ./tvctl -host 127.0.0.1 -port 19978 status
 ./tvctl -host 127.0.0.1 -port 19978 pause
 ./tvctl -host 127.0.0.1 -port 19978 next
+./tvctl -host 127.0.0.1 -port 19978 play-result 2 3 --dry-run
 ```
 
 新增普通接口：在 `mock/data/` 下加同名 JSON；动作变体放
@@ -117,20 +131,26 @@ playing  27:41 / 1:05:05  Doctor X：白色黑手党时代  S01E09.mp4
 ```
 
 搜索（`do=search`）实测能把电视切到 `CollectActivity`，按源分组列出结果（小雅、比特、盘她、荐片、优汐、光影等）。
+用户报“第 x 行第 y 列”时，用 `play-result x y` 通过 `/remote/key` 模拟方向键并点 OK；
+它按 UI 焦点顺序移动，不是像素坐标点击。启用 ADB 后，搜索会返回可点击结果，
+可用 `play-result index N` 或 `play-result keyword 关键字`；多个匹配会询问序号。
+没有 ADB 且旧版本没有 `/remote/key` 时才返回 `unsupported`。
 
 ## 如果要做成 MCP
 
-按 `ARCHITECTURE.md` §10 的五个工具落：
+按 `ARCHITECTURE.md` §10 的工具落：
 
 ```
 tv_status()                       -> PlaybackSession | null
 tv_control(action, verify=true)   -> {ok, before, after}
-tv_search(word)                   -> {sent: true}
+tv_search(word)                   -> {sent: true, mode, results?}
+tv_play_result(row/col|keyword|index) -> {selected?, verified, needsChoice?}
 tv_refresh(target, path?, siteKey?) -> {ok}
 tv_danmaku(text)                  -> {ok}
 ```
 
-工具描述里写明「`ok` 以状态校验为准」和「搜索结果在电视屏幕上，SDK 读不到」。
+工具描述里写明「`ok` 以状态校验为准」、「无 ADB 时搜索结果只在电视屏幕上」、
+「有 ADB 时 `play-result` 依赖 UI 可点击节点与焦点顺序」。
 
 ## 用别的语言重写时
 

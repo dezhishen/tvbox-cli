@@ -30,7 +30,9 @@ type fakeBox struct {
 	html          string
 	versionHeader string
 	noopControl   bool
+	keyStatus     int
 	actions       []url.Values
+	keys          []url.Values
 }
 
 func newFakeBox() *fakeBox {
@@ -91,6 +93,17 @@ func (f *fakeBox) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "OK")
+	case "/remote/key":
+		if f.keyStatus != 0 {
+			http.Error(w, "not found", f.keyStatus)
+			return
+		}
+		_ = r.ParseForm()
+		f.mu.Lock()
+		f.keys = append(f.keys, cloneValues(r.Form))
+		f.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = io.WriteString(w, `{"accepted":true,"holding":false}`)
 	default:
 		http.NotFound(w, r)
 	}
@@ -123,6 +136,15 @@ func (f *fakeBox) actionCount() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.actions)
+}
+
+func (f *fakeBox) lastKey() url.Values {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.keys) == 0 {
+		return nil
+	}
+	return cloneValues(f.keys[len(f.keys)-1])
 }
 
 func newTestClient(t *testing.T, box *fakeBox, mutate func(*tvbox.Options)) (*tvbox.Client, *tvbox.Registry) {
@@ -262,6 +284,50 @@ func TestSearchPercentEncodesUTF8(t *testing.T) {
 	}
 }
 
+func TestSendRemoteKey(t *testing.T) {
+	box := newFakeBox()
+	client, _ := newTestClient(t, box, nil)
+
+	result, err := client.SendKey(context.Background(), tvbox.RemoteDown, tvbox.KeyPress, "")
+	if err != nil {
+		t.Fatalf("send key: %v", err)
+	}
+	if !result.Accepted || result.Holding {
+		t.Fatalf("unexpected key result: %+v", result)
+	}
+	form := box.lastKey()
+	if form.Get("key") != "down" || form.Get("action") != "press" {
+		t.Fatalf("unexpected remote key form: %v", form)
+	}
+}
+
+func TestMissingRemoteKeyEndpointIsUnsupported(t *testing.T) {
+	box := newFakeBox()
+	box.keyStatus = http.StatusNotFound
+	client, _ := newTestClient(t, box, nil)
+
+	_, err := client.SendKey(context.Background(), tvbox.RemoteOK, tvbox.KeyPress, "")
+	if !errors.Is(err, tvbox.ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+	var unsupported *tvbox.UnsupportedError
+	if !errors.As(err, &unsupported) || unsupported.Capability != tvbox.CapKey {
+		t.Fatalf("unexpected unsupported error: %+v", err)
+	}
+}
+
+func TestLegacyRemoteKeyUnsupported(t *testing.T) {
+	box := newFakeBox()
+	client, _ := newTestClient(t, box, func(opts *tvbox.Options) {
+		opts.Version = "5.6.3"
+	})
+
+	_, err := client.SendKey(context.Background(), tvbox.RemoteOK, tvbox.KeyPress, "")
+	if !errors.Is(err, tvbox.ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
+	}
+}
+
 func TestVersionFromHeader(t *testing.T) {
 	box := newFakeBox()
 	box.versionHeader = "5.9.1"
@@ -364,8 +430,8 @@ func TestLegacyCapabilityMatrix(t *testing.T) {
 	if !byName[tvbox.CapRefresh].Supported {
 		t.Fatal("refresh should be supported on 5.6.3")
 	}
-	if byName[tvbox.CapControl].Supported || byName[tvbox.CapDanmaku].Supported {
-		t.Fatal("control/danmaku should be unsupported on 5.6.3")
+	if byName[tvbox.CapControl].Supported || byName[tvbox.CapKey].Supported || byName[tvbox.CapDanmaku].Supported {
+		t.Fatal("control/key/danmaku should be unsupported on 5.6.3")
 	}
 }
 

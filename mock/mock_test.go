@@ -135,6 +135,27 @@ func TestRootAndFilenameRoutes(t *testing.T) {
 	}
 }
 
+func TestRemoteKeyRoute(t *testing.T) {
+	_, ts := newMockServer(t)
+
+	status, body := postForm(t, ts.URL+"/remote/key", url.Values{
+		"key": {"down"}, "action": {"press"},
+	})
+	if status != http.StatusOK {
+		t.Fatalf("POST /remote/key = %d %s", status, body)
+	}
+	var result struct {
+		Accepted bool `json:"accepted"`
+		Holding  bool `json:"holding"`
+	}
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		t.Fatalf("decode /remote/key: %v (%s)", err, body)
+	}
+	if !result.Accepted || result.Holding {
+		t.Fatalf("unexpected key result: %+v", result)
+	}
+}
+
 func TestTickOnlyWhenPlaying(t *testing.T) {
 	server, ts := newMockServer(t)
 

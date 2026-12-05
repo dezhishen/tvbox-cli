@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 )
+
+var keyIDPattern = regexp.MustCompile(`^[a-zA-Z0-9-]{1,64}$`)
 
 // Client is the version-independent facade used by CLI/MCP/application code.
 // It reads the app version at runtime and routes each capability through the
@@ -179,6 +182,37 @@ func (c *Client) Control(ctx context.Context, action ControlAction) error {
 		return contractError(adapter.Name(), CapControl)
 	}
 	return controlAdapter.Control(ctx, action)
+}
+
+// SendKey sends a remote-control key event to the TV UI. It is used for
+// UI automation such as selecting a search result by row/column.
+func (c *Client) SendKey(ctx context.Context, key RemoteKey, action KeyAction, id string) (*KeyResult, error) {
+	if !key.Valid() {
+		return nil, &InvalidArgumentError{Field: "remote key", Value: string(key), Allowed: RemoteKeyNames()}
+	}
+	if action == "" {
+		action = KeyPress
+	}
+	if !action.Valid() {
+		return nil, &InvalidArgumentError{Field: "key action", Value: string(action), Allowed: KeyActionNames()}
+	}
+	id = strings.TrimSpace(id)
+	if action != KeyPress && id == "" {
+		return nil, &InvalidArgumentError{Field: "key id", Reason: "required for action " + string(action)}
+	}
+	if id != "" && !keyIDPattern.MatchString(id) {
+		return nil, &InvalidArgumentError{Field: "key id", Value: id, Reason: "must match [a-zA-Z0-9-]{1,64}"}
+	}
+
+	adapter, err := c.adapterFor(ctx, CapKey)
+	if err != nil {
+		return nil, err
+	}
+	keyAdapter, ok := adapter.(KeyAdapter)
+	if !ok {
+		return nil, contractError(adapter.Name(), CapKey)
+	}
+	return keyAdapter.SendKey(ctx, key, action, id)
 }
 
 // ControlAndVerify sends a control action, then polls /media until the state

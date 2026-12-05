@@ -11,6 +11,7 @@ type Capability string
 const (
 	CapStatus  Capability = "status"
 	CapControl Capability = "control"
+	CapKey     Capability = "key"
 	CapSearch  Capability = "search"
 	CapRefresh Capability = "refresh"
 	CapDanmaku Capability = "danmaku"
@@ -18,7 +19,7 @@ const (
 
 // AllCapabilities is the canonical capability order used by doctor/CLI.
 var AllCapabilities = []Capability{
-	CapStatus, CapControl, CapSearch, CapRefresh, CapDanmaku,
+	CapStatus, CapControl, CapKey, CapSearch, CapRefresh, CapDanmaku,
 }
 
 // CapSet is a compact set of capabilities advertised by an adapter.
@@ -27,6 +28,7 @@ type CapSet uint32
 const (
 	capStatusBit CapSet = 1 << iota
 	capControlBit
+	capKeyBit
 	capSearchBit
 	capRefreshBit
 	capDanmakuBit
@@ -35,6 +37,7 @@ const (
 var capabilityBits = map[Capability]CapSet{
 	CapStatus:  capStatusBit,
 	CapControl: capControlBit,
+	CapKey:     capKeyBit,
 	CapSearch:  capSearchBit,
 	CapRefresh: capRefreshBit,
 	CapDanmaku: capDanmakuBit,
@@ -92,6 +95,11 @@ type (
 	ControlAdapter interface {
 		Adapter
 		Control(context.Context, ControlAction) error
+	}
+
+	KeyAdapter interface {
+		Adapter
+		SendKey(context.Context, RemoteKey, KeyAction, string) (*KeyResult, error)
 	}
 
 	SearchAdapter interface {

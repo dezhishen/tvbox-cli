@@ -11,6 +11,8 @@
 - 读播放状态（剧名、集名、进度、时长、真实播放地址、是否在播）
 - 播放控制（play / pause / stop / prev / next / repeat / replay）
 - 在电视端用电视自己的源搜索（跳结果页）
+- ADB 可用时读取搜索结果，按关键字/序号选片并确认播放
+- 用户报“第 x 行第 y 列”时，用 `play-result` 模拟方向键并点 OK
 - 刷新电视端数据（首页/详情/播放页/直播/分类/弹幕/字幕）
 - 发弹幕
 - 跨语言可移植：契约清晰到另一份实现能只读本文档就写出来
@@ -18,7 +20,8 @@
 ### 非目标
 - 不推送内容到电视（`do=push` 不封装；需求方明确不要外部资源注入）
 - 不做投屏/多设备同步（`do=cast`/`do=sync` 仅记录在文档里，不实现）
-- 不模拟遥控器、不模拟触摸（不用 adb）
+- 不做触摸/坐标点击（没有对应 HTTP 接口）；ADB 也只用于读取 UI 层级和
+  发送方向键/点击可点击元素，不做屏幕坐标猜测
 - 不解析电视画面（播放器是硬件叠加层，截图全黑）
 
 ## 2. 系统边界
@@ -28,13 +31,17 @@
 │  SDK / MCP     │ ───────────────► │ TVBox App (Android)  │
 │  (本机/容器)    │ ◄─────────────── │  NanoHTTPD 服务       │
 └────────────────┘   JSON / "OK"    │   ├ /media  播放快照   │
-        │                          │   └ /action 控制面     │
+        │                          │   ├ /action 控制面     │
+        │                          │   └ /remote/key 按键   │
         │                          │  PlaybackService      │
-        ▼                          │  ExoPlayer(media3)    │
-   调用方（AI/脚本）                 └──────────────────────┘
+        ├──── adb shell ─────────► │  ExoPlayer(media3)    │
+        │      uiautomator dump     └──────────────────────┘
+        ▼      input tap/keyevent
+   调用方（AI/脚本）
 ```
 
 - SDK 与电视同一局域网；无鉴权、无 TLS。
+- ADB 是可选的旁路：用于读取 UI 层级和点击/按键；不配置时只用 HTTP。
 - SDK 不感知源、不解析视频地址语义，只透传电视给的状态。
 - 电视端服务无保活，SDK 必须能处理「端口不在」这一等公民。
 
@@ -164,13 +171,16 @@ interface ClientOptions {
 |---|---|---|
 | `tv_status` | — | `PlaybackSession \| null` |
 | `tv_control` | `action: ControlAction`, `verify?: boolean` | `{ok, before, after}` |
-| `tv_search` | `word: string` | `{sent: true, note: "电视将跳到搜索结果页"}` |
+| `tv_search` | `word: string` | `{sent: true, mode, results?}`；ADB 可用时返回可播放列表 |
+| `tv_play_result` | `row/col` 或 `keyword` 或 `index` | `{keys?, selected?, verified, needsChoice?}` |
 | `tv_refresh` | `target: RefreshTarget`, `path?`, `siteKey?` | `{ok}` |
 | `tv_danmaku` | `text: string` | `{ok}` |
 
-工具描述里必须写清两件事：
+工具描述里必须写清：
 1. `tv_control` 的 `ok` 以状态校验为准，不是 HTTP 200；
-2. `tv_search` 只改变电视界面，不返回结果列表——搜索结果在电视屏幕上，SDK 无法读取。
+2. `tv_search` 在没有 ADB 时只改变电视界面，不返回结果列表；
+3. `tv_play_result` 依赖 ADB 读取 UI，或多个匹配时需要用户确认；
+4. 焦点移动依赖电视端 UI 布局，不是像素坐标点击。
 
 ## 11. 目录结构
 
@@ -191,7 +201,8 @@ tvbox-cli/
 │   ├── capability.go
 │   └── sdk_test.go
 ├── adapters/v5x/           # 版本适配器 + 可复用能力实现
-├── cli/                    # CLI 核心、配置、稳定 JSON、update
+├── adb/                    # 可选：adb 执行、设备发现、uiautomator 解析、下载
+├── cli/                    # CLI 核心、配置、稳定 JSON、update、adb 命令
 ├── cmd/tvbox-mock/         # 本地假电视入口
 ├── mock/
 │   ├── mock.go             # go:embed 路由与状态机
@@ -214,11 +225,17 @@ tvbox-cli/
 2. **真机测试**：调用方播放中调用 `pause` → 断言 `state=2` 且 position 冻结 → `play` 恢复。
 3. **端口漂移测试**：手动改端口，验证 `ensure()` 重新发现。
 4. **端到端回归**：搜索后 5s 内 `GET /media` 仍可达、App 前台仍在 TVBox（用于发现异常退出）。
+5. **ADB 契约测试**：用 fake runner 模拟 `adb version/devices`、`uiautomator dump`、
+   `input tap`，覆盖 UI XML 解析、关键字筛选、多结果确认和 click 坐标；
+   下载测试用本地 zip 验证 platform-tools 解压。
 
 ## 13. 已知限制
 
-- 无法选中某一集播放（无接口，只能由电视端操作）。
-- 无法读取搜索结果文本（只有界面，没有数据接口）。
+- 没有 ADB 时无法按像素坐标选片，`play-result` 只能通过 `/remote/key`
+  模拟焦点移动，结果依赖电视端 UI 的焦点顺序，旧版本可能没有该接口。
+- 有 ADB 时仍依赖 `uiautomator` 暴露的可点击节点；若电视端 UI 不暴露文本或
+  焦点顺序异常，需要 `adb ui` 排查。
+- 没有 ADB 时无法读取搜索结果文本（只有界面，没有数据接口）。
 - 无法保证端口常开（App 无保活）。
 - 播放器画面截图为黑屏（硬件叠加层），不能做图像识别。
 
@@ -260,7 +277,7 @@ CLI 与协议层之间没有直接依赖。新增命令不需要改 CLI 核心�
 - `Registry.Resolve(version, capability)` 选择 `Priority()` 最高且声明该能力的工厂。
 - 一个工厂可覆盖多个版本（`v5x-modern` 覆盖 >=5.8.0 与未知版本），
   只有真正变化的接口才需要新实现。
-- 能力实现按接口拆开：`StatusCap`、`ControlCap`、`SearchCap`、`RefreshCap`、
+- 能力实现按接口拆开：`StatusCap`、`ControlCap`、`KeyCap`、`SearchCap`、`RefreshCap`、
   `DanmakuCap`。新版本适配器可以只替换其中一个，其余直接复用。
 
 ### 15.3 插件注入：`_` 引入 + `init()`
@@ -307,8 +324,27 @@ JSON 字段跟随 CLI 自身版本，适配器/插件的变化不会泄漏到外
 ### 15.5 配置文件
 
 CLI 默认读取 `$HOME/tvbox-cli/config.yaml`，可用 `-c/--config` 覆盖。
-支持 `host`、`port`、`version`、`timeout`、`json`。
+支持 `host`、`port`、`version`、`timeout`、`json`，以及可选的 `adb` 配置组：
+`enabled`、`path`、`host`、`port`、`serial`、`timeout`、`wait`。
 优先级：默认值 < 配置文件 < `TVBOX_HOST` < 命令行参数。
+
+### 15.6 ADB 选片层
+
+`adb/` 是独立的可选层，不进入 `tvbox.Client` 的能力路由：
+
+```
+cli search / play-result
+  ├─ tvbox.Client：触发 HTTP 搜索、/remote/key 回退、/media 确认
+  └─ adb.Client：adb devices/connect、uiautomator dump、input tap/keyevent
+```
+
+- `adb.enabled=true` 且 `Ready()` 确认设备可用时才走 ADB；否则行列模式回退 HTTP。
+- `search` 在 ADB 可用时把 UI 中可点击元素归一化为 `Result{index,text,bounds,x,y}`，
+  并写入配置目录的 `last-search.json`；`play-result index N` 重新搜索后按序号点击。
+- `play-result keyword` 匹配关键字；多个匹配时交互询问，非交互返回 `needs_choice`。
+- 点击后先等 `/media` 会话，再尝试点击 UI 中“播放”按钮，最后发送 DPAD_CENTER。
+- `adb setup` 可下载 Google platform-tools、连接设备并写回配置；
+  `adb status/devices/ui` 用于排障。
 
 ---
 

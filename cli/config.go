@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dezhishen/tvbox-cli/adb"
 	tvbox "github.com/dezhishen/tvbox-cli/tvbox"
 )
 
@@ -23,6 +24,18 @@ type settings struct {
 	JSON         bool
 	ConfigPath   string
 	ConfigLoaded bool
+	ADB          adb.Config
+}
+
+type adbFileConfig struct {
+	Enabled    bool
+	EnabledSet bool
+	Path       string
+	Host       string
+	Port       int
+	Serial     string
+	Timeout    time.Duration
+	Wait       time.Duration
 }
 
 type fileConfig struct {
@@ -32,12 +45,23 @@ type fileConfig struct {
 	Timeout time.Duration
 	JSON    bool
 	JSONSet bool
+	ADB     adbFileConfig
+	ADBSet  bool
+}
+
+func defaultADBConfig() adb.Config {
+	return adb.Config{
+		Path:    "adb",
+		Port:    adb.DefaultPort,
+		Timeout: 10 * time.Second,
+		Wait:    800 * time.Millisecond,
+	}
 }
 
 // resolveSettings applies, in increasing priority:
 // defaults < config file < TVBOX_HOST < explicit CLI flags.
 func resolveSettings(flags globals) (settings, error) {
-	resolved := settings{Timeout: defaultTimeout}
+	resolved := settings{Timeout: defaultTimeout, ADB: defaultADBConfig()}
 
 	path, explicit := configPath(flags)
 	if explicit && path == "" {
@@ -69,6 +93,9 @@ func resolveSettings(flags globals) (settings, error) {
 			if cfg.JSONSet {
 				resolved.JSON = cfg.JSON
 			}
+			if cfg.ADBSet {
+				mergeADBConfig(&resolved.ADB, cfg.ADB)
+			}
 		}
 	}
 
@@ -95,6 +122,30 @@ func resolveSettings(flags globals) (settings, error) {
 		resolved.JSON = flags.JSON
 	}
 	return resolved, nil
+}
+
+func mergeADBConfig(dst *adb.Config, src adbFileConfig) {
+	if src.EnabledSet {
+		dst.Enabled = src.Enabled
+	}
+	if src.Path != "" {
+		dst.Path = src.Path
+	}
+	if src.Host != "" {
+		dst.Host = src.Host
+	}
+	if src.Port != 0 {
+		dst.Port = src.Port
+	}
+	if src.Serial != "" {
+		dst.Serial = src.Serial
+	}
+	if src.Timeout != 0 {
+		dst.Timeout = src.Timeout
+	}
+	if src.Wait != 0 {
+		dst.Wait = src.Wait
+	}
 }
 
 func configPath(flags globals) (string, bool) {
@@ -160,6 +211,7 @@ func loadConfig(path string) (fileConfig, error) {
 func parseConfig(content string) (fileConfig, error) {
 	var cfg fileConfig
 	seen := make(map[string]int)
+	inADB := false
 
 	for index, raw := range strings.Split(content, "\n") {
 		lineNumber := index + 1
@@ -168,6 +220,7 @@ func parseConfig(content string) (fileConfig, error) {
 			continue
 		}
 
+		indent := len(raw) - len(strings.TrimLeft(raw, " \t"))
 		key, value, found := strings.Cut(line, ":")
 		if !found {
 			return cfg, fmt.Errorf("line %d: expected key: value", lineNumber)
@@ -177,32 +230,43 @@ func parseConfig(content string) (fileConfig, error) {
 		if key == "" {
 			return cfg, fmt.Errorf("line %d: empty key", lineNumber)
 		}
-		if previous, duplicate := seen[key]; duplicate {
-			return cfg, fmt.Errorf("line %d: duplicate key %q (first at line %d)", lineNumber, key, previous)
-		}
-		seen[key] = lineNumber
 
-		switch key {
+		if !inADB && key == "adb" && strings.TrimSpace(value) == "" {
+			inADB = true
+			cfg.ADBSet = true
+			continue
+		}
+		if inADB && indent == 0 {
+			inADB = false
+		}
+
+		fullKey := key
+		if inADB {
+			fullKey = "adb." + key
+		} else if strings.HasPrefix(key, "adb.") {
+			cfg.ADBSet = true
+		}
+
+		if previous, duplicate := seen[fullKey]; duplicate {
+			return cfg, fmt.Errorf("line %d: duplicate key %q (first at line %d)", lineNumber, fullKey, previous)
+		}
+		seen[fullKey] = lineNumber
+
+		switch fullKey {
 		case "host":
 			cfg.Host = value
 		case "port":
-			port, err := strconv.Atoi(value)
+			port, err := parsePort(value, lineNumber)
 			if err != nil {
-				return cfg, fmt.Errorf("line %d: port %q is not a number", lineNumber, value)
-			}
-			if port < 0 || port > 65535 {
-				return cfg, fmt.Errorf("line %d: port must be within 0-65535", lineNumber)
+				return cfg, err
 			}
 			cfg.Port = port
 		case "version":
 			cfg.Version = value
 		case "timeout":
-			timeout, err := time.ParseDuration(value)
+			timeout, err := parsePositiveDuration("timeout", value, lineNumber)
 			if err != nil {
-				return cfg, fmt.Errorf("line %d: timeout %q: %v", lineNumber, value, err)
-			}
-			if timeout <= 0 {
-				return cfg, fmt.Errorf("line %d: timeout must be greater than zero", lineNumber)
+				return cfg, err
 			}
 			cfg.Timeout = timeout
 		case "json":
@@ -212,11 +276,64 @@ func parseConfig(content string) (fileConfig, error) {
 			}
 			cfg.JSON = parsed
 			cfg.JSONSet = true
+		case "adb.enabled":
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				return cfg, fmt.Errorf("line %d: adb.enabled %q must be true or false", lineNumber, value)
+			}
+			cfg.ADB.Enabled = parsed
+			cfg.ADB.EnabledSet = true
+		case "adb.path":
+			cfg.ADB.Path = value
+		case "adb.host":
+			cfg.ADB.Host = value
+		case "adb.port":
+			port, err := parsePort(value, lineNumber)
+			if err != nil {
+				return cfg, err
+			}
+			cfg.ADB.Port = port
+		case "adb.serial":
+			cfg.ADB.Serial = value
+		case "adb.timeout":
+			timeout, err := parsePositiveDuration("adb.timeout", value, lineNumber)
+			if err != nil {
+				return cfg, err
+			}
+			cfg.ADB.Timeout = timeout
+		case "adb.wait":
+			wait, err := parsePositiveDuration("adb.wait", value, lineNumber)
+			if err != nil {
+				return cfg, err
+			}
+			cfg.ADB.Wait = wait
 		default:
-			return cfg, fmt.Errorf("line %d: unknown key %q", lineNumber, key)
+			return cfg, fmt.Errorf("line %d: unknown key %q", lineNumber, fullKey)
 		}
 	}
 	return cfg, nil
+}
+
+func parsePort(value string, lineNumber int) (int, error) {
+	port, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("line %d: port %q is not a number", lineNumber, value)
+	}
+	if port < 0 || port > 65535 {
+		return 0, fmt.Errorf("line %d: port must be within 0-65535", lineNumber)
+	}
+	return port, nil
+}
+
+func parsePositiveDuration(field, value string, lineNumber int) (time.Duration, error) {
+	duration, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("line %d: %s %q: %v", lineNumber, field, value, err)
+	}
+	if duration <= 0 {
+		return 0, fmt.Errorf("line %d: %s must be greater than zero", lineNumber, field)
+	}
+	return duration, nil
 }
 
 func stripYAMLComment(line string) string {

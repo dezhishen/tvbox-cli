@@ -181,6 +181,105 @@ type RefreshOptions struct {
 	SiteKey string
 }
 
+type RemoteKey string
+
+const (
+	RemoteUp    RemoteKey = "up"
+	RemoteDown  RemoteKey = "down"
+	RemoteLeft  RemoteKey = "left"
+	RemoteRight RemoteKey = "right"
+	RemoteOK    RemoteKey = "ok"
+	RemoteBack  RemoteKey = "back"
+	RemoteMenu  RemoteKey = "menu"
+	Remote0     RemoteKey = "0"
+	Remote1     RemoteKey = "1"
+	Remote2     RemoteKey = "2"
+	Remote3     RemoteKey = "3"
+	Remote4     RemoteKey = "4"
+	Remote5     RemoteKey = "5"
+	Remote6     RemoteKey = "6"
+	Remote7     RemoteKey = "7"
+	Remote8     RemoteKey = "8"
+	Remote9     RemoteKey = "9"
+)
+
+var remoteKeyOrder = []RemoteKey{
+	RemoteUp, RemoteDown, RemoteLeft, RemoteRight, RemoteOK, RemoteBack, RemoteMenu,
+	Remote0, Remote1, Remote2, Remote3, Remote4, Remote5, Remote6, Remote7, Remote8, Remote9,
+}
+
+var remoteKeys = func() map[RemoteKey]struct{} {
+	keys := make(map[RemoteKey]struct{}, len(remoteKeyOrder))
+	for _, key := range remoteKeyOrder {
+		keys[key] = struct{}{}
+	}
+	return keys
+}()
+
+func ParseRemoteKey(raw string) (RemoteKey, error) {
+	key := RemoteKey(strings.ToLower(strings.TrimSpace(raw)))
+	if _, ok := remoteKeys[key]; !ok {
+		return "", &InvalidArgumentError{Field: "remote key", Value: raw, Allowed: RemoteKeyNames()}
+	}
+	return key, nil
+}
+
+func (k RemoteKey) Valid() bool {
+	_, ok := remoteKeys[k]
+	return ok
+}
+
+func RemoteKeyNames() []string {
+	names := make([]string, 0, len(remoteKeyOrder))
+	for _, key := range remoteKeyOrder {
+		names = append(names, string(key))
+	}
+	return names
+}
+
+type KeyAction string
+
+const (
+	KeyPress  KeyAction = "press"
+	KeyDown   KeyAction = "down"
+	KeyRepeat KeyAction = "repeat"
+	KeyUp     KeyAction = "up"
+	KeyCancel KeyAction = "cancel"
+)
+
+var keyActionOrder = []KeyAction{KeyPress, KeyDown, KeyRepeat, KeyUp, KeyCancel}
+
+var keyActions = map[KeyAction]struct{}{
+	KeyPress: {}, KeyDown: {}, KeyRepeat: {}, KeyUp: {}, KeyCancel: {},
+}
+
+func ParseKeyAction(raw string) (KeyAction, error) {
+	action := KeyAction(strings.ToLower(strings.TrimSpace(raw)))
+	if _, ok := keyActions[action]; !ok {
+		return "", &InvalidArgumentError{Field: "key action", Value: raw, Allowed: KeyActionNames()}
+	}
+	return action, nil
+}
+
+func (a KeyAction) Valid() bool {
+	_, ok := keyActions[a]
+	return ok
+}
+
+func KeyActionNames() []string {
+	names := make([]string, 0, len(keyActionOrder))
+	for _, action := range keyActionOrder {
+		names = append(names, string(action))
+	}
+	return names
+}
+
+// KeyResult is the /remote/key response.
+type KeyResult struct {
+	Accepted bool `json:"accepted"`
+	Holding  bool `json:"holding"`
+}
+
 // ControlResult is the standard output of a verified control operation.
 type ControlResult struct {
 	Action   ControlAction `json:"action"`

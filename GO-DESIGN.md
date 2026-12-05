@@ -178,11 +178,39 @@ func wants(a Action, s *Session) bool {
 func (c *Client) Search(ctx context.Context, word string) error   // 空词返回 ErrInvalidArgument
 func (c *Client) Refresh(ctx context.Context, target string, opts ...RefreshOption) (string, error)
 func (c *Client) Danmaku(ctx context.Context, text string) error
+func (c *Client) SendKey(ctx context.Context, key RemoteKey, action KeyAction, id string) (*KeyResult, error)
 ```
 
-- `Search` 只把电视界面切到结果页，**SDK 拿不到结果列表**，不要设计返回值。
+- `Search` 只把电视界面切到结果页，**SDK 本身拿不到结果列表**；
+  CLI 在 ADB 可用时额外用 `uiautomator` 读取并返回列表。
 - `Refresh` 的 target 白名单：`home live detail player category danmaku subtitle`；`home` 返回 `"home"`，其余 `"OK"`。
-- 三个方法都应在文档注释里写明「无播放会话时静默无效」。
+- `SendKey` 走 `/remote/key`，只能模拟 `up/down/left/right/ok/back/menu/0-9`；不提供触摸坐标。
+  `id` 只在 `down/repeat/up/cancel` 动作时需要。CLI 的 `play-result row <r> <c>`
+  用方向键 + `ok` 实现按焦点顺序选片。
+- 三个控制方法都应在文档注释里写明「无播放会话时静默无效」。
+
+### 6.1 可选 ADB 层（`adb/`）
+
+ADB 不进入 `tvbox.Client` 的能力路由，而是独立的本地执行层：
+
+```go
+type Config struct { Enabled bool; Path, Host, Serial string; Port int; Timeout, Wait time.Duration }
+type Client struct{ /* ... */ }
+func (c *Client) Ready(ctx) (Status, error)
+func (c *Client) DumpUI(ctx) (*UI, error)
+func (c *Client) Tap(ctx, bounds Bounds) error
+func (c *Client) KeyEvent(ctx, keycode int) error
+func (c *Client) Devices(ctx) ([]Device, error)
+```
+
+- `uiautomator dump` 的 XML 解析为可点击元素，作为搜索结果/详情页按钮的来源。
+- `play-result keyword <text>` 搜索后按关键字筛选；多个结果时交互询问，
+  非交互返回 `needs_choice`，可改用 `--choice N`。
+- `play-result index <n>` 读取上次 `search` 写入的 `last-search.json`，
+  重新搜索后按序号点击。
+- 点击后先轮询 `/media`，再尝试点击“播放”按钮，最后发 DPAD_CENTER 作为兜底。
+- `adb setup/download` 支持从 Google platform-tools 下载 adb。
+- 无 ADB 时行列模式回退 `/remote/key`；关键字/序号模式直接报 ADB 不可用。
 
 ## 7. 错误
 
@@ -212,11 +240,15 @@ func (e *VerifyError) Unwrap() error { return ErrVerifyFailed }
 tvctl -host 192.168.6.145 status
 tvctl -host 192.168.6.145 pause
 tvctl -host 192.168.6.145 play
+tvctl adb setup --host 192.168.6.145
 tvctl -host 192.168.6.145 search 犬夜叉
+tvctl -host 192.168.6.145 play-result index 1
+tvctl -host 192.168.6.145 play-result keyword 犬夜叉
+tvctl -host 192.168.6.145 play-result row 2 3
 tvctl -host 192.168.6.145 refresh player
 ```
 
-输出建议：`status` 打一行人类可读（`playing 29:02/1:05:05 Doctor X：白色黑手党时代 S01E09.mp4`），加 `-json` 输出原始结构给脚本用。退出码：0 成功、1 一般错误、2 端口不可达、3 校验失败。
+输出建议：`status` 打一行人类可读（`playing 29:02/1:05:05 Doctor X：白色黑手党时代 S01E09.mp4`），加 `-json` 输出原始结构给脚本用。完整退出码见 `skills/tvbox-cli/SKILL.md`（ADB 失败为 8）。
 
 ## 9. 测试（无需真机）
 
@@ -245,11 +277,13 @@ func newFakeTVBox(t *testing.T) (*httptest.Server, *atomic.Int32) // 记录最�
 |---|---|
 | `tv_status` | `Status` |
 | `tv_control` | `ControlAndVerify`，返回 `{ok, before, after}` |
-| `tv_search` | `Search` |
+| `tv_search` | `Search`；ADB 可用时附 UI 可点击结果 |
+| `tv_play_result` | ADB keyword/index 点击，或 `SendKey` 方向键 + `ok` |
 | `tv_refresh` | `Refresh` |
 | `tv_danmaku` | `Danmaku` |
 
-工具描述必须写：`ok` 以状态校验为准；搜索结果在电视屏幕上，接口读不到。
+工具描述必须写：`ok` 以状态校验为准；无 ADB 时搜索结果在电视屏幕上、接口读不到；
+有 ADB 时选片依赖 UI 可点击节点与焦点顺序，多个匹配需要用户确认。
 
 ## 11. 坑位清单（照抄别踩）
 
@@ -264,10 +298,10 @@ func newFakeTVBox(t *testing.T) (*httptest.Server, *atomic.Int32) // 记录最�
 
 ## 12. 版本事实
 
-| App | /media | control | search |
-|---|---|---|---|
-| 5.6.3 | 恒 `{}` | 静默无效 | 可用 |
-| 5.8.9 | 可用 | 可用 | 可用 |
-| 5.9.0 | 可用 | 可用 | 可用 |
+| App | /media | control | /remote/key | search |
+|---|---|---|---|---|
+| 5.6.3 | 恒 `{}` | 静默无效 | 未适配 | 可用 |
+| 5.8.9 | 可用 | 可用 | 可用 | 可用 |
+| 5.9.0 | 可用 | 可用 | 可用 | 可用 |
 
 如果 `Status` 长期恒 `nil` 而电视确实在播，先怀疑 App 版本过低（5.6.3 现象）。

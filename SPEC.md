@@ -116,6 +116,28 @@
 | `cast` | `config`, `device`, `history` (JSON) | 跨设备投屏/同步 |
 | `sync` | `type=history\|keep`, `mode=0/1/2`, `force=true`, `device`, `targets`, `config/configs` | 设备间同步观看记录与收藏 |
 
+### 4.6 `POST /remote/key` — 遥控按键
+
+用于从 HTTP 模拟电视遥控器。返回 JSON，不是纯文本。
+
+| 参数 | 值 |
+|---|---|
+| `key` | `up` / `down` / `left` / `right` / `ok` / `back` / `menu` / `0`–`9` |
+| `action` | `press`（默认）、`down`、`repeat`、`up`、`cancel` |
+| `id` | 长按/取消时标识同一按键，非 `press` 动作需要 |
+
+响应：
+
+```json
+{"accepted": true, "holding": false}
+```
+
+注意：
+
+- 只能移动 UI 焦点，**没有触摸或 `x/y` 坐标接口**。
+- 搜索结果、详情页等 UI 的焦点顺序由电视端决定，不是像素坐标。
+- 旧版本可能没有该端点，表现为 404。
+
 ## 5. 其他端点（同一端口）
 
 | 路径 | 用途 |
@@ -126,11 +148,11 @@
 
 ## 6. 兼容性
 
-| App 版本 | `/media` | `do=control` | `do=search` |
-|---|---|---|---|
-| 5.6.3（2026-09 构建） | 恒 `{}` | 恒无效（静默） | 可用，界面跳转正常 |
-| 5.8.9 | 正常 | 正常 | 正常 |
-| 5.9.0 | 正常 | 正常 | 正常 |
+| App 版本 | `/media` | `do=control` | `/remote/key` | `do=search` |
+|---|---|---|---|---|
+| 5.6.3（2026-09 构建） | 恒 `{}` | 恒无效（静默） | 未适配 | 可用，界面跳转正常 |
+| 5.8.9 | 正常 | 正常 | 正常 | 正常 |
+| 5.9.0 | 正常 | 正常 | 正常 | 正常 |
 
 `control` / `/media` 依赖 `PlaybackService` 实例，5.6.3 的 `Server` 没有
 `setService` 相关实现，所以接口存在但永远是空操作。
@@ -150,4 +172,26 @@ curl -s -X POST http://192.168.6.145:9978/action -d 'do=search' --data-urlencode
 
 # 刷新播放页
 curl -s -X POST http://192.168.6.145:9978/action -d 'do=refresh' -d 'type=player'
+
+# 模拟遥控器：下、右、右、OK
+for key in down right right ok; do
+  curl -s -X POST http://192.168.6.145:9978/remote/key -d "key=$key" -d 'action=press'
+done
 ```
+
+## 8. ADB 旁路（可选，不属于 TVBox HTTP 协议）
+
+搜索结果的文本只存在于电视 UI，没有 HTTP 数据接口。CLI 可选通过 ADB 读取：
+
+```bash
+adb -s 192.168.6.145:5555 shell uiautomator dump /sdcard/window.xml
+adb -s 192.168.6.145:5555 exec-out cat /sdcard/window.xml
+adb -s 192.168.6.145:5555 shell input tap 400 370
+adb -s 192.168.6.145:5555 shell input keyevent 23   # DPAD_CENTER
+```
+
+- 搜索结果来自 `<node clickable="true">` 及其子节点文本，按屏幕位置排序。
+- ADB 只负责读取 UI 和点击/按键；搜索动作仍由 `do=search` 触发。
+- 焦点顺序和可点击节点由 TVBox UI 决定，不是像素坐标点击。
+- 多个匹配需要用户在 CLI 中确认序号；非交互环境返回候选列表。
+

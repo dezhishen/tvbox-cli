@@ -113,6 +113,52 @@ func (c *ControlCap) Control(ctx context.Context, action tvbox.ControlAction) er
 	return err
 }
 
+// KeyCap implements /remote/key remote-control key events.
+type KeyCap struct{ transport *tvbox.Transport }
+
+func NewKeyCap(transport *tvbox.Transport) *KeyCap {
+	return &KeyCap{transport: transport}
+}
+
+func (c *KeyCap) SendKey(ctx context.Context, key tvbox.RemoteKey, action tvbox.KeyAction, id string) (*tvbox.KeyResult, error) {
+	if !key.Valid() {
+		return nil, &tvbox.InvalidArgumentError{Field: "remote key", Value: string(key), Allowed: tvbox.RemoteKeyNames()}
+	}
+	if action == "" {
+		action = tvbox.KeyPress
+	}
+	if !action.Valid() {
+		return nil, &tvbox.InvalidArgumentError{Field: "key action", Value: string(action), Allowed: tvbox.KeyActionNames()}
+	}
+
+	form := url.Values{
+		"key":    {string(key)},
+		"action": {string(action)},
+	}
+	if id != "" {
+		form.Set("id", id)
+	}
+	resp, err := c.transport.Do(ctx, http.MethodPost, "/remote/key", form)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, &tvbox.UnsupportedError{
+			Capability: tvbox.CapKey,
+			Reason:     "/remote/key is not available; upgrade TVBox",
+		}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, &tvbox.ServerError{Op: "POST /remote/key", StatusCode: resp.StatusCode, Body: resp.Text()}
+	}
+
+	var result tvbox.KeyResult
+	if err := json.Unmarshal(resp.Body, &result); err != nil {
+		return nil, &tvbox.ProtocolError{Op: "POST /remote/key", Err: err}
+	}
+	return &result, nil
+}
+
 // SearchCap implements do=search.
 type SearchCap struct{ transport *tvbox.Transport }
 

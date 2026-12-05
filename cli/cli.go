@@ -6,12 +6,32 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	tvbox "github.com/dezhishen/tvbox-cli/tvbox"
 )
+
+type commandEnv struct {
+	Settings    settings
+	In          io.Reader
+	Out         io.Writer
+	Err         io.Writer
+	Interactive bool
+}
+
+type commandEnvKey struct{}
+
+func withCommandEnv(ctx context.Context, env *commandEnv) context.Context {
+	return context.WithValue(ctx, commandEnvKey{}, env)
+}
+
+func commandEnvFrom(ctx context.Context) *commandEnv {
+	env, _ := ctx.Value(commandEnvKey{}).(*commandEnv)
+	return env
+}
 
 type globals struct {
 	Host           string
@@ -33,6 +53,11 @@ type globals struct {
 // Run is the decoupled CLI core: it parses global flags, looks up a registered
 // command, and prints standard data. It contains no TVBox protocol logic.
 func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, stderr io.Writer) int {
+	return RunWithInput(ctx, args, registry, os.Stdin, stdout, stderr)
+}
+
+// RunWithInput is Run with an explicit stdin, used by tests and embedders.
+func RunWithInput(ctx context.Context, args []string, registry *tvbox.Registry, stdin io.Reader, stdout, stderr io.Writer) int {
 	opts, commandName, commandArgs, err := parseArgs(args)
 	if err != nil {
 		return fail(stderr, false, "", err)
@@ -77,7 +102,7 @@ func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, s
 	}
 
 	// Local commands (for example self-update) do not need TVBox config/host.
-	resolved := settings{JSON: opts.JSON}
+	resolved := settings{JSON: opts.JSON, ADB: defaultADBConfig()}
 	if !command.Local {
 		resolved, err = resolveSettings(opts)
 		if err != nil {
@@ -86,7 +111,7 @@ func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, s
 	}
 
 	var client *tvbox.Client
-	if !command.Local {
+	if !command.Local && !command.NoClient {
 		client, err = tvbox.New(tvbox.Options{
 			Host:    resolved.Host,
 			Port:    resolved.Port,
@@ -98,7 +123,14 @@ func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, s
 		}
 	}
 
-	data, text, err := command.Run(ctx, client, commandArgs)
+	env := &commandEnv{
+		Settings:    resolved,
+		In:          stdin,
+		Out:         stdout,
+		Err:         stderr,
+		Interactive: isInteractive(stdin),
+	}
+	data, text, err := command.Run(withCommandEnv(ctx, env), client, commandArgs)
 	if err != nil {
 		return fail(stderr, resolved.JSON, commandName, err)
 	}
@@ -247,6 +279,25 @@ func writeJSON(w io.Writer, value any) error {
 	return encoder.Encode(value)
 }
 
+func isInteractive(r io.Reader) bool {
+	file, ok := r.(*os.File)
+	if !ok {
+		return false
+	}
+	if file.Name() == os.DevNull {
+		return false
+	}
+	info, err := file.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	// /dev/null is a character device, but it is not a terminal.
+	if nullInfo, err := os.Stat(os.DevNull); err == nil && os.SameFile(info, nullInfo) {
+		return false
+	}
+	return true
+}
+
 func fail(w io.Writer, jsonOutput bool, command string, err error) int {
 	if jsonOutput {
 		encoder := json.NewEncoder(w)
@@ -269,6 +320,8 @@ func errorCode(err error) string {
 		return "config"
 	case errors.Is(err, tvbox.ErrUpdate):
 		return "update"
+	case errors.Is(err, tvbox.ErrADB):
+		return "adb"
 	case errors.Is(err, tvbox.ErrInvalidArgument):
 		return "invalid_argument"
 	case errors.Is(err, tvbox.ErrVerifyFailed):
@@ -302,6 +355,8 @@ func exitCode(err error) int {
 		return 6
 	case errors.Is(err, tvbox.ErrUpdate):
 		return 7
+	case errors.Is(err, tvbox.ErrADB):
+		return 8
 	default:
 		return 1
 	}

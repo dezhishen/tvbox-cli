@@ -89,10 +89,20 @@ type ControlData struct {
 	Note     string       `json:"note"`
 }
 
+type SearchResultData struct {
+	Index  int    `json:"index"`
+	Text   string `json:"text"`
+	Bounds string `json:"bounds"`
+	X      int    `json:"x"`
+	Y      int    `json:"y"`
+}
+
 type SearchData struct {
-	Word string `json:"word"`
-	Sent bool   `json:"sent"`
-	Note string `json:"note"`
+	Word    string             `json:"word"`
+	Sent    bool               `json:"sent"`
+	Mode    string             `json:"mode"`
+	Results []SearchResultData `json:"results"`
+	Note    string             `json:"note"`
 }
 
 type RefreshData struct {
@@ -113,6 +123,49 @@ type UpdateData struct {
 	Asset          string `json:"asset"`
 	ReleaseURL     string `json:"release_url"`
 	Note           string `json:"note"`
+}
+
+type PlayResultData struct {
+	Mode        string             `json:"mode"`
+	Row         int                `json:"row"`
+	Col         int                `json:"col"`
+	StartRow    int                `json:"start_row"`
+	StartCol    int                `json:"start_col"`
+	Keys        []string           `json:"keys"`
+	Keyword     string             `json:"keyword"`
+	Index       int                `json:"index"`
+	Selected    *SearchResultData  `json:"selected"`
+	Results     []SearchResultData `json:"results"`
+	PressedOK   bool               `json:"pressed_ok"`
+	Verified    bool               `json:"verified"`
+	DryRun      bool               `json:"dry_run"`
+	NeedsChoice bool               `json:"needs_choice"`
+	DelayMs     int64              `json:"delay_ms"`
+	Session     *SessionData       `json:"session"`
+	Note        string             `json:"note"`
+}
+
+type ADBDeviceData struct {
+	Serial string `json:"serial"`
+	State  string `json:"state"`
+}
+
+type ADBData struct {
+	Enabled   bool            `json:"enabled"`
+	Path      string          `json:"path"`
+	Version   string          `json:"version"`
+	Host      string          `json:"host"`
+	Port      int             `json:"port"`
+	Target    string          `json:"target"`
+	Connected bool            `json:"connected"`
+	Devices   []ADBDeviceData `json:"devices"`
+	Config    string          `json:"config"`
+	Note      string          `json:"note"`
+}
+
+type ADBUIData struct {
+	Elements []SearchResultData `json:"elements"`
+	Note     string             `json:"note"`
 }
 
 type SelfVersionData struct {
