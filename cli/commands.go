@@ -20,6 +20,7 @@ func Register(registry *tvbox.Registry) error {
 		registerDanmaku,
 		registerDoctor,
 		registerVersion,
+		registerSelfVersion,
 		registerUpdate,
 	}
 	for _, action := range []tvbox.ControlAction{
@@ -45,8 +46,9 @@ func Register(registry *tvbox.Registry) error {
 	return nil
 }
 
-// init is the plugin entry point used by cmd/tvctl via a normal import of this
-// package. External plugins follow the same convention: blank import + init().
+// init is the plugin entry point used by the root main.go via a normal import
+// of this package. External plugins follow the same convention: blank import +
+// init().
 func init() {
 	if err := Register(tvbox.DefaultRegistry()); err != nil {
 		panic(fmt.Sprintf("cli: register built-in commands: %v", err))
@@ -189,6 +191,27 @@ func registerDoctor(registry *tvbox.Registry) error {
 			return output, formatDoctor(output), nil
 		},
 	})
+}
+
+func registerSelfVersion(registry *tvbox.Registry) error {
+	return registry.RegisterCommand(tvbox.Command{
+		Name:    "self-version",
+		Aliases: []string{"cli-version"},
+		Usage:   "self-version",
+		Summary: "显示 tvctl 自身版本",
+		Local:   true,
+		Run: func(_ context.Context, _ *tvbox.Client, _ []string) (any, string, error) {
+			data := newSelfVersionData()
+			return data, formatSelfVersion(data), nil
+		},
+	})
+}
+
+func formatSelfVersion(data SelfVersionData) string {
+	return fmt.Sprintf(
+		"tvctl %s (schema %s, %s, %s/%s)",
+		data.CLIVersion, data.SchemaVersion, data.GoVersion, data.GOOS, data.GOARCH,
+	)
 }
 
 func registerUpdate(registry *tvbox.Registry) error {

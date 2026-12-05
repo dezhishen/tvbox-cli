@@ -31,6 +31,10 @@ sha256sum -c checksums.txt --ignore-missing
 tar -xzf tvctl_linux_amd64.tar.gz
 sudo install -m 0755 tvctl /usr/local/bin/tvctl
 
+# 查看 tvctl 自身版本
+./tvctl -V
+./tvctl self-version
+
 # 自更新（只从 GitHub Release 下载并解压/校验）
 ./tvctl update --check
 ./tvctl update

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"runtime"
 	"time"
 
 	tvbox "github.com/dezhishen/tvbox-cli/tvbox"
@@ -14,7 +15,7 @@ const JSONSchemaVersion = "1.0"
 // CLIVersion is the CLI's own version. It follows the CLI release, not the
 // detected TVBox app version. Override it at build time:
 //
-//	go build -ldflags "-X github.com/dezhishen/tvbox-cli/cli.CLIVersion=1.2.3" ./cmd/tvctl
+//	go build -ldflags "-X github.com/dezhishen/tvbox-cli/cli.CLIVersion=1.2.3" .
 var CLIVersion = "0.1.0"
 
 // envelope is the frozen top-level JSON shape for both success and failure.
@@ -114,6 +115,14 @@ type UpdateData struct {
 	Note           string `json:"note"`
 }
 
+type SelfVersionData struct {
+	CLIVersion    string `json:"cli_version"`
+	SchemaVersion string `json:"schema_version"`
+	GoVersion     string `json:"go_version"`
+	GOOS          string `json:"goos"`
+	GOARCH        string `json:"goarch"`
+}
+
 type VersionData struct {
 	Host          string `json:"host"`
 	Port          int    `json:"port"`
@@ -172,6 +181,16 @@ func newControlData(result *tvbox.ControlResult) *ControlData {
 		Before:   newSessionData(result.Before),
 		After:    newSessionData(result.After),
 		Note:     result.Note,
+	}
+}
+
+func newSelfVersionData() SelfVersionData {
+	return SelfVersionData{
+		CLIVersion:    CLIVersion,
+		SchemaVersion: JSONSchemaVersion,
+		GoVersion:     runtime.Version(),
+		GOOS:          runtime.GOOS,
+		GOARCH:        runtime.GOARCH,
 	}
 }
 

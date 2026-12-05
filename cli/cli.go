@@ -14,19 +14,20 @@ import (
 )
 
 type globals struct {
-	Host       string
-	hostSet    bool
-	Port       int
-	portSet    bool
-	Version    string
-	versionSet bool
-	Timeout    time.Duration
-	timeoutSet bool
-	ConfigPath string
-	configSet  bool
-	JSON       bool
-	jsonSet    bool
-	Help       bool
+	Host           string
+	hostSet        bool
+	Port           int
+	portSet        bool
+	Version        string
+	versionSet     bool
+	Timeout        time.Duration
+	timeoutSet     bool
+	ConfigPath     string
+	configSet      bool
+	JSON           bool
+	jsonSet        bool
+	ShowCLIVersion bool
+	Help           bool
 }
 
 // Run is the decoupled CLI core: it parses global flags, looks up a registered
@@ -35,6 +36,18 @@ func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, s
 	opts, commandName, commandArgs, err := parseArgs(args)
 	if err != nil {
 		return fail(stderr, false, "", err)
+	}
+
+	if opts.ShowCLIVersion {
+		data := newSelfVersionData()
+		if opts.JSON {
+			if err := writeJSON(stdout, newSuccessEnvelope("self-version", data)); err != nil {
+				return fail(stderr, false, "self-version", err)
+			}
+		} else {
+			fmt.Fprintln(stdout, formatSelfVersion(data))
+		}
+		return 0
 	}
 
 	if opts.Help || commandName == "" {
@@ -91,10 +104,7 @@ func Run(ctx context.Context, args []string, registry *tvbox.Registry, stdout, s
 	}
 
 	if resolved.JSON {
-		encoder := json.NewEncoder(stdout)
-		encoder.SetIndent("", "  ")
-		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(newSuccessEnvelope(commandName, data)); err != nil {
+		if err := writeJSON(stdout, newSuccessEnvelope(commandName, data)); err != nil {
 			return fail(stderr, false, commandName, err)
 		}
 		return 0
@@ -128,6 +138,8 @@ func parseArgs(args []string) (globals, string, []string, error) {
 			}
 			opts.JSON = value
 			opts.jsonSet = true
+		case "-V", "--cli-version":
+			opts.ShowCLIVersion = true
 		case "-h", "-help", "--help":
 			opts.Help = true
 		case "-c", "-config", "--config":
@@ -211,6 +223,7 @@ func printHelp(w io.Writer, registry *tvbox.Registry) {
 	fmt.Fprintln(w, "  -version VER       强制 App 版本，例如 5.6.3（跳过运行时探测）")
 	fmt.Fprintln(w, "  -timeout DUR       请求超时，默认 5s")
 	fmt.Fprintln(w, "  -json[=BOOL]       JSON 输出，便于脚本消费（默认 false）")
+	fmt.Fprintln(w, "  -V, --cli-version  显示 tvctl 自身版本")
 	fmt.Fprintln(w, "  -h, --help         显示帮助")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "配置文件（默认 $HOME/tvbox-cli/config.yaml）键:")
@@ -225,6 +238,13 @@ func printHelp(w io.Writer, registry *tvbox.Registry) {
 	fmt.Fprintln(w, "  tvctl -host 192.168.6.145 status")
 	fmt.Fprintln(w, "  tvctl -host 192.168.6.145 pause")
 	fmt.Fprintln(w, "  tvctl -c ./config.yaml -json status")
+}
+
+func writeJSON(w io.Writer, value any) error {
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
 }
 
 func fail(w io.Writer, jsonOutput bool, command string, err error) int {

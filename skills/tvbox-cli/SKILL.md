@@ -70,6 +70,10 @@ tvctl update           # 下载压缩包、校验并解压替换当前可执行�
 ## 快速开始
 
 ```bash
+# 查看 tvctl 自身版本（不需要电视）
+./tvctl -V
+./tvctl self-version
+
 # 查看状态
 ./tvctl -host 192.168.6.145 status
 
@@ -152,6 +156,7 @@ json: false
 | `-version VER` | 强制 App 版本，例如 `5.6.3` |
 | `-timeout DUR` | 请求超时，默认 `5s` |
 | `-json[=BOOL]` | JSON 输出；`-json=false` 强制人类可读输出 |
+| `-V, --cli-version` | 显示 tvctl 自身版本（不需要 `-host`） |
 | `-h, --help` | 帮助 |
 
 参数写在命令之前，例如：
@@ -175,7 +180,8 @@ json: false
 | `refresh <target> [path] [siteKey]` | 刷新 `home/live/detail/player/category/danmaku/subtitle` |
 | `danmaku <text>` | 在当前播放会话发弹幕 |
 | `doctor`（别名 `caps`、`capabilities`） | 端口、App 版本、能力矩阵 |
-| `version` | App 版本与端口 |
+| `version` | TVBox App 版本与端口 |
+| `self-version`（别名 `cli-version`） | tvctl 自身版本、schema、Go 版本；不需要 `-host` |
 | `update [--check] [--force]` | 从 GitHub Release 检查/安装最新版；不需要 `-host` |
 | `help [command]` | 帮助 |
 
@@ -245,6 +251,7 @@ JSON 输出跟随 **CLI 自己的版本**，不跟随 TVBox App 版本。内部�
 | `danmaku` | `{"text": string, "sent": true}` |
 | `doctor` | `{"host": string, "port": int, "app_version": string, "version_source": string, "detected_at": RFC3339 string, "capabilities": [{"name": string, "supported": bool, "adapter": string, "reason": string}]}` |
 | `version` | `{"host": string, "port": int, "app_version": string, "version_source": string, "detected_at": RFC3339 string}` |
+| `self-version` | `{"cli_version": string, "schema_version": string, "go_version": string, "goos": string, "goarch": string}` |
 | `update` | `{"current_version": string, "latest_version": string, "up_to_date": bool, "updated": bool, "asset": string, "release_url": string, "note": string}` |
 
 `Session` 字段固定为：
