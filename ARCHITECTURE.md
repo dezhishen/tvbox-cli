@@ -310,7 +310,7 @@ JSON 字段跟随 CLI 自身版本，适配器/插件的变化不会泄漏到外
 ```json
 {
   "schema_version": "1.0",
-  "cli_version": "0.0.1",
+  "cli_version": "0.0.2",
   "ok": true,
   "command": "status",
   "data": {"active": true, "session": {"state": "playing"}},

@@ -16,7 +16,7 @@ const JSONSchemaVersion = "1.0"
 // detected TVBox app version. Override it at build time:
 //
 //	go build -ldflags "-X github.com/dezhishen/tvbox-cli/cli.CLIVersion=1.2.3" .
-var CLIVersion = "0.0.1"
+var CLIVersion = "0.0.2"
 
 // envelope is the frozen top-level JSON shape for both success and failure.
 // Data and Error are always present (nullable) so consumers do not need to
