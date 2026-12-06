@@ -17,14 +17,15 @@ import (
 const defaultTimeout = 5 * time.Second
 
 type settings struct {
-	Host         string
-	Port         int
-	Version      string
-	Timeout      time.Duration
-	JSON         bool
-	ConfigPath   string
-	ConfigLoaded bool
-	ADB          adb.Config
+	Host          string
+	Port          int
+	Version       string
+	Timeout       time.Duration
+	JSON          bool
+	ConfigPath    string
+	ConfigLoaded  bool
+	ADB           adb.Config
+	UpdateChannel string
 }
 
 type adbFileConfig struct {
@@ -39,14 +40,15 @@ type adbFileConfig struct {
 }
 
 type fileConfig struct {
-	Host    string
-	Port    int
-	Version string
-	Timeout time.Duration
-	JSON    bool
-	JSONSet bool
-	ADB     adbFileConfig
-	ADBSet  bool
+	Host          string
+	Port          int
+	Version       string
+	Timeout       time.Duration
+	JSON          bool
+	JSONSet       bool
+	ADB           adbFileConfig
+	ADBSet        bool
+	UpdateChannel string
 }
 
 func defaultADBConfig() adb.Config {
@@ -61,7 +63,7 @@ func defaultADBConfig() adb.Config {
 // resolveSettings applies, in increasing priority:
 // defaults < config file < TVBOX_HOST < explicit CLI flags.
 func resolveSettings(flags globals) (settings, error) {
-	resolved := settings{Timeout: defaultTimeout, ADB: defaultADBConfig()}
+	resolved := settings{Timeout: defaultTimeout, ADB: defaultADBConfig(), UpdateChannel: defaultUpdateChannel}
 
 	path, explicit := configPath(flags)
 	if explicit && path == "" {
@@ -96,9 +98,19 @@ func resolveSettings(flags globals) (settings, error) {
 			if cfg.ADBSet {
 				mergeADBConfig(&resolved.ADB, cfg.ADB)
 			}
+			if cfg.UpdateChannel != "" {
+				resolved.UpdateChannel = cfg.UpdateChannel
+			}
 		}
 	}
 
+	if envChannel := strings.TrimSpace(os.Getenv("TVCTL_UPDATE_CHANNEL")); envChannel != "" {
+		channel, err := parseUpdateChannel(envChannel)
+		if err != nil {
+			return resolved, err
+		}
+		resolved.UpdateChannel = channel
+	}
 	if envHost := strings.TrimSpace(os.Getenv("TVBOX_HOST")); envHost != "" {
 		resolved.Host = envHost
 	}
@@ -276,6 +288,12 @@ func parseConfig(content string) (fileConfig, error) {
 			}
 			cfg.JSON = parsed
 			cfg.JSONSet = true
+		case "update_channel", "update.channel":
+			channel, err := parseUpdateChannel(value)
+			if err != nil {
+				return cfg, fmt.Errorf("line %d: %v", lineNumber, err)
+			}
+			cfg.UpdateChannel = channel
 		case "adb.enabled":
 			parsed, err := strconv.ParseBool(value)
 			if err != nil {

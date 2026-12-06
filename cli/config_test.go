@@ -45,6 +45,36 @@ func TestParseADBUnknownKey(t *testing.T) {
 	}
 }
 
+func TestUpdateChannelConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("TVBOX_HOST", "")
+	t.Setenv("TVCTL_UPDATE_CHANNEL", "")
+	configDir := filepath.Join(home, "tvbox-cli")
+	if err := os.MkdirAll(configDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(configDir, "config.yaml"), []byte("update_channel: preview\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := resolveSettings(globals{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.UpdateChannel != updateChannelPreview {
+		t.Fatalf("channel = %q, want preview", resolved.UpdateChannel)
+	}
+
+	t.Setenv("TVCTL_UPDATE_CHANNEL", "stable")
+	resolved, err = resolveSettings(globals{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resolved.UpdateChannel != updateChannelStable {
+		t.Fatalf("env channel = %q, want stable", resolved.UpdateChannel)
+	}
+}
+
 func TestSaveADBConfigPreservesTopLevel(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	initial := "host: 192.168.1.10\njson: true\n\nadb:\n  enabled: false\n  path: old\n\nversion: 5.9.0\n"

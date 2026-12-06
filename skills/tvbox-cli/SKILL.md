@@ -63,12 +63,30 @@ Windows：从 Releases 下载 `tvctl_windows_amd64.zip`，解压得到
 升级：
 
 ```bash
-tvctl update --check   # 只检查
-tvctl update           # 下载压缩包、校验并解压替换当前可执行文件
+tvctl update --check                         # 稳定通道，只检查
+tvctl update                                 # 稳定通道，安装
+tvctl update --check --channel preview       # 预览通道，只检查
+tvctl update --channel preview               # 预览通道，安装
+tvctl update --channel preview --force       # 重装当前预览版
 ```
+
+`stable` 只使用 GitHub `/releases/latest`（不含预发布版）；`preview` 会读取发布列表，
+选择非草稿、有资产且语义化版本最高的发布，因此包含 `-preview/-rc/-beta` 版本。
 
 `tvctl update` 只接受 GitHub Release 的下载地址，并使用 `checksums.txt`
 （或 GitHub 资产 digest）校验 SHA-256。设置 `GITHUB_TOKEN` 可避免 API 限流。
+
+也可以写入配置或环境变量：
+
+```yaml
+update_channel: preview
+```
+
+```bash
+export TVCTL_UPDATE_CHANNEL=preview
+```
+
+优先级：`update --channel` > `TVCTL_UPDATE_CHANNEL` > `update_channel` 配置 > `stable`。
 
 开发调试可本地 `go build -o tvctl .`，但这不是安装方式。
 
@@ -150,6 +168,7 @@ port: 9978
 version: 5.9.0
 timeout: 5s
 json: false
+update_channel: stable
 
 adb:
   enabled: true
@@ -168,6 +187,7 @@ adb:
 | `version` | string | 强制 App 版本，例如 `5.6.3`；跳过运行时探测 |
 | `timeout` | duration | HTTP 请求超时，例如 `5s` |
 | `json` | bool | 是否默认输出 JSON |
+| `update_channel` | string | 自更新通道：`stable`（默认）或 `preview` |
 | `adb.enabled` | bool | 是否启用 ADB；默认 `false` |
 | `adb.path` | string | `adb` 可执行文件或所在目录；默认 `adb`（从 PATH 查找） |
 | `adb.host` | string | ADB 电视 IP；省略时使用顶层 `host` |
@@ -179,7 +199,7 @@ adb:
 规则：
 
 - 默认配置文件不存在时忽略；用 `-c` 显式指定但文件不存在会报错。
-- 优先级：默认值 < 配置文件 < `TVBOX_HOST` 环境变量 < 命令行参数。
+- 优先级：默认值 < 配置文件 < `TVBOX_HOST` / `TVCTL_UPDATE_CHANNEL` 环境变量 < 命令行参数。
 - 配置文件是简单 YAML，支持顶层键、`adb:` 嵌套组、`#` 注释和可选引号；未知键会报错。
 - 也接受扁平写法 `adb.enabled: true`、`adb.path: ...`。
 - 命令行可用 `-json=false` 覆盖配置里的 `json: true`。
@@ -230,7 +250,7 @@ adb:
 | `doctor`（别名 `caps`、`capabilities`） | 端口、App 版本、能力矩阵 |
 | `version` | TVBox App 版本与端口 |
 | `self-version`（别名 `cli-version`） | tvctl 自身版本、schema、Go 版本；不需要 `-host` |
-| `update [--check] [--force]` | 从 GitHub Release 检查/安装最新版；不需要 `-host` |
+| `update [--check] [--force] [--channel stable\|preview]` | 从 GitHub Release 检查/安装指定通道；不需要 `-host` |
 | `help [command]` | 帮助 |
 
 `play-result` 的行列和序号都从 1 开始。
@@ -344,7 +364,7 @@ JSON 输出跟随 **CLI 自己的版本**，不跟随 TVBox App 版本。内部�
 | `doctor` | `{"host": string, "port": int, "app_version": string, "version_source": string, "detected_at": RFC3339 string, "capabilities": [{"name": string, "supported": bool, "adapter": string, "reason": string}]}` |
 | `version` | `{"host": string, "port": int, "app_version": string, "version_source": string, "detected_at": RFC3339 string}` |
 | `self-version` | `{"cli_version": string, "schema_version": string, "go_version": string, "goos": string, "goarch": string}` |
-| `update` | `{"current_version": string, "latest_version": string, "up_to_date": bool, "updated": bool, "asset": string, "release_url": string, "note": string}` |
+| `update` | `{"current_version": string, "latest_version": string, "channel": string, "up_to_date": bool, "updated": bool, "asset": string, "release_url": string, "note": string}` |
 
 `Session` 字段固定为：
 `state`、`state_code`、`playing`、`position_ms`、`duration_ms`、`progress`、
@@ -445,7 +465,8 @@ CLI 已统一做 UTF-8 percent-encode，直接用中文参数即可：
 
 **`update` 失败**
 
-- 先 `tvctl update --check` 确认能访问 GitHub API。
+- 先 `tvctl update --check` 或 `tvctl update --check --channel preview` 确认能访问 GitHub API。
 - 设置 `GITHUB_TOKEN` 可避免未认证 API 限流。
+- 预览通道会包含预发布版；如果只想用稳定版，删除 `update_channel` 或显式 `--channel stable`。
 - 安装目录不可写时，请用有权限的位置或手动从 Releases 下载替换。
 - 只接受 GitHub Release 资产；缺少 `checksums.txt` 时会拒绝安装。

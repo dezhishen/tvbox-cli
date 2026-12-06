@@ -17,6 +17,8 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,9 +32,13 @@ const (
 	defaultAPIBase      = "https://api.github.com"
 	defaultDownloadHost = "github.com"
 
-	maxReleaseBytes  = 2 << 20
+	maxReleaseBytes  = 8 << 20
 	maxChecksumBytes = 1 << 20
 	maxDownloadBytes = 200 << 20
+
+	defaultUpdateChannel = "stable"
+	updateChannelStable  = "stable"
+	updateChannelPreview = "preview"
 )
 
 type releaseAsset struct {
@@ -62,6 +68,7 @@ type updater struct {
 	client         *http.Client
 	executable     func() (string, error)
 	allowHTTP      bool
+	channel        string
 }
 
 func newUpdater() *updater {
@@ -76,18 +83,30 @@ func newUpdater() *updater {
 		token:          strings.TrimSpace(os.Getenv("GITHUB_TOKEN")),
 		client:         &http.Client{Timeout: 60 * time.Second},
 		executable:     os.Executable,
+		channel:        defaultUpdateChannel,
 	}
 }
 
 func runUpdate(ctx context.Context, args []string) (any, string, error) {
-	return runUpdateWith(ctx, args, newUpdater())
+	u := newUpdater()
+	if channel := settingsFromContext(ctx).UpdateChannel; channel != "" {
+		u.channel = channel
+	}
+	return runUpdateWith(ctx, args, u)
 }
 
 func runUpdateWith(ctx context.Context, args []string, u *updater) (any, string, error) {
-	check, force, err := parseUpdateArgs(args)
+	check, force, channel, err := parseUpdateArgs(args)
 	if err != nil {
 		return nil, "", err
 	}
+	if channel == "" {
+		channel = u.channel
+	}
+	if channel == "" {
+		channel = defaultUpdateChannel
+	}
+	u.channel = channel
 
 	release, err := u.latest(ctx)
 	if err != nil {
@@ -99,6 +118,7 @@ func runUpdateWith(ctx context.Context, args []string, u *updater) (any, string,
 	data := UpdateData{
 		CurrentVersion: currentVersion,
 		LatestVersion:  latestVersion,
+		Channel:        channel,
 		ReleaseURL:     release.HTMLURL,
 	}
 
@@ -140,36 +160,126 @@ func runUpdateWith(ctx context.Context, args []string, u *updater) (any, string,
 	return data, text, nil
 }
 
-func parseUpdateArgs(args []string) (check, force bool, err error) {
-	for _, arg := range args {
-		switch arg {
-		case "--check", "-check":
+func parseUpdateArgs(args []string) (check, force bool, channel string, err error) {
+	for index := 0; index < len(args); index++ {
+		arg := args[index]
+		switch {
+		case arg == "--check" || arg == "-check":
 			check = true
-		case "--force", "-force", "-f":
+		case arg == "--force" || arg == "-force" || arg == "-f":
 			force = true
-		case "-h", "--help":
-			return false, false, &tvbox.InvalidArgumentError{
+		case arg == "--preview":
+			channel = updateChannelPreview
+		case arg == "--stable":
+			channel = updateChannelStable
+		case arg == "--channel" || arg == "-channel":
+			value, err := nextCommandArg(args, &index, arg)
+			if err != nil {
+				return false, false, "", err
+			}
+			channel, err = parseUpdateChannel(value)
+			if err != nil {
+				return false, false, "", err
+			}
+		case strings.HasPrefix(arg, "--channel="):
+			channel, err = parseUpdateChannel(strings.TrimPrefix(arg, "--channel="))
+			if err != nil {
+				return false, false, "", err
+			}
+		case arg == "-h" || arg == "--help":
+			return false, false, "", &tvbox.InvalidArgumentError{
 				Field:  "update",
-				Reason: "usage: update [--check] [--force]",
+				Reason: "usage: update [--check] [--force] [--channel stable|preview]",
 			}
 		default:
-			return false, false, &tvbox.InvalidArgumentError{
+			return false, false, "", &tvbox.InvalidArgumentError{
 				Field:  "update argument",
 				Value:  arg,
-				Reason: "unknown option (usage: update [--check] [--force])",
+				Reason: "unknown option (usage: update [--check] [--force] [--channel stable|preview])",
 			}
 		}
 	}
-	return check, force, nil
+	return check, force, channel, nil
+}
+
+func parseUpdateChannel(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", updateChannelStable:
+		return updateChannelStable, nil
+	case updateChannelPreview, "pre-release", "prerelease", "rc", "beta":
+		return updateChannelPreview, nil
+	default:
+		return "", &tvbox.InvalidArgumentError{
+			Field:   "channel",
+			Value:   raw,
+			Allowed: []string{updateChannelStable, updateChannelPreview},
+		}
+	}
 }
 
 func (u *updater) latest(ctx context.Context) (releaseInfo, error) {
+	if u.channel == updateChannelPreview {
+		return u.latestPreview(ctx)
+	}
 	endpoint := strings.TrimRight(u.apiBase, "/") +
 		"/repos/" + url.PathEscape(u.owner) + "/" + url.PathEscape(u.repo) + "/releases/latest"
+	var release releaseInfo
+	if err := u.getJSON(ctx, endpoint, "check latest release", &release); err != nil {
+		return releaseInfo{}, err
+	}
+	return u.finishRelease(release)
+}
 
+func (u *updater) latestPreview(ctx context.Context) (releaseInfo, error) {
+	endpoint := strings.TrimRight(u.apiBase, "/") +
+		"/repos/" + url.PathEscape(u.owner) + "/" + url.PathEscape(u.repo) + "/releases?per_page=100"
+	var releases []releaseInfo
+	if err := u.getJSON(ctx, endpoint, "check preview releases", &releases); err != nil {
+		return releaseInfo{}, err
+	}
+	candidates := make([]releaseInfo, 0, len(releases))
+	for _, release := range releases {
+		if release.Draft || strings.TrimSpace(release.TagName) == "" {
+			continue
+		}
+		if len(release.Assets) == 0 {
+			continue
+		}
+		normalized, err := u.finishRelease(release)
+		if err != nil {
+			continue
+		}
+		candidates = append(candidates, normalized)
+	}
+	if len(candidates) == 0 {
+		return releaseInfo{}, &tvbox.UpdateError{
+			Op:  "check preview releases",
+			Err: errors.New("no published releases with assets found"),
+		}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return compareVersions(candidates[i].TagName, candidates[j].TagName) > 0
+	})
+	return candidates[0], nil
+}
+
+func (u *updater) finishRelease(release releaseInfo) (releaseInfo, error) {
+	if strings.TrimSpace(release.TagName) == "" {
+		return releaseInfo{}, &tvbox.UpdateError{Op: "check release", Err: errors.New("release has no tag_name")}
+	}
+	if release.HTMLURL == "" {
+		release.HTMLURL = fmt.Sprintf(
+			"https://github.com/%s/%s/releases/tag/%s",
+			u.owner, u.repo, url.PathEscape(release.TagName),
+		)
+	}
+	return release, nil
+}
+
+func (u *updater) getJSON(ctx context.Context, endpoint, op string, target any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return releaseInfo{}, &tvbox.UpdateError{Op: "check latest release", Err: err}
+		return &tvbox.UpdateError{Op: op, Err: err}
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
@@ -180,35 +290,24 @@ func (u *updater) latest(ctx context.Context) (releaseInfo, error) {
 
 	resp, err := u.client.Do(req)
 	if err != nil {
-		return releaseInfo{}, &tvbox.UpdateError{Op: "check latest release", Err: err}
+		return &tvbox.UpdateError{Op: op, Err: err}
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseBytes))
 	if err != nil {
-		return releaseInfo{}, &tvbox.UpdateError{Op: "check latest release", Err: err}
+		return &tvbox.UpdateError{Op: op, Err: err}
 	}
 	if resp.StatusCode != http.StatusOK {
-		return releaseInfo{}, &tvbox.UpdateError{
-			Op:  "check latest release",
+		return &tvbox.UpdateError{
+			Op:  op,
 			Err: fmt.Errorf("github api status %d: %s", resp.StatusCode, truncate(string(body), 300)),
 		}
 	}
-
-	var release releaseInfo
-	if err := json.Unmarshal(body, &release); err != nil {
-		return releaseInfo{}, &tvbox.UpdateError{Op: "check latest release", Err: err}
+	if err := json.Unmarshal(body, target); err != nil {
+		return &tvbox.UpdateError{Op: op, Err: err}
 	}
-	if strings.TrimSpace(release.TagName) == "" {
-		return releaseInfo{}, &tvbox.UpdateError{Op: "check latest release", Err: errors.New("release has no tag_name")}
-	}
-	if release.HTMLURL == "" {
-		release.HTMLURL = fmt.Sprintf(
-			"https://github.com/%s/%s/releases/tag/%s",
-			u.owner, u.repo, url.PathEscape(release.TagName),
-		)
-	}
-	return release, nil
+	return nil
 }
 
 func (u *updater) assetFor(release releaseInfo) (releaseAsset, error) {
@@ -530,11 +629,19 @@ func normalizeVersion(raw string) string {
 }
 
 func compareVersions(left, right string) int {
-	leftVersion, leftErr := tvbox.ParseVersion(normalizeVersion(left))
-	rightVersion, rightErr := tvbox.ParseVersion(normalizeVersion(right))
+	leftVersion, leftOK := parseComparableVersion(left)
+	rightVersion, rightOK := parseComparableVersion(right)
+	if leftOK && rightOK {
+		return leftVersion.compare(rightVersion)
+	}
+
+	// Fall back to the tolerant TVBox parser for development versions such as
+	// "dev-abcdef" that are not valid semver.
+	leftTVBox, leftErr := tvbox.ParseVersion(normalizeVersion(left))
+	rightTVBox, rightErr := tvbox.ParseVersion(normalizeVersion(right))
 	switch {
 	case leftErr == nil && rightErr == nil:
-		return leftVersion.Compare(rightVersion)
+		return leftTVBox.Compare(rightTVBox)
 	case leftErr != nil && rightErr == nil:
 		return -1
 	case leftErr == nil && rightErr != nil:
@@ -543,6 +650,109 @@ func compareVersions(left, right string) int {
 		return 0
 	default:
 		return strings.Compare(left, right)
+	}
+}
+
+type comparableVersion struct {
+	parts [3]int
+	pre   []string
+}
+
+func parseComparableVersion(raw string) (comparableVersion, bool) {
+	version := strings.TrimSpace(raw)
+	version = strings.TrimPrefix(version, "v")
+	version = strings.TrimPrefix(version, "V")
+	if version == "" {
+		return comparableVersion{}, false
+	}
+	if index := strings.IndexByte(version, '+'); index >= 0 {
+		version = version[:index]
+	}
+	core := version
+	var pre []string
+	if index := strings.IndexByte(version, '-'); index >= 0 {
+		core = version[:index]
+		pre = strings.Split(version[index+1:], ".")
+		if core == "" || len(pre) == 0 {
+			return comparableVersion{}, false
+		}
+		for _, part := range pre {
+			if part == "" {
+				return comparableVersion{}, false
+			}
+		}
+	}
+	fields := strings.Split(core, ".")
+	if len(fields) == 0 || len(fields) > 3 {
+		return comparableVersion{}, false
+	}
+	var parsed comparableVersion
+	for index, field := range fields {
+		value, err := strconv.Atoi(field)
+		if err != nil || value < 0 {
+			return comparableVersion{}, false
+		}
+		parsed.parts[index] = value
+	}
+	parsed.pre = pre
+	return parsed, true
+}
+
+func (v comparableVersion) compare(other comparableVersion) int {
+	for index := range v.parts {
+		if v.parts[index] != other.parts[index] {
+			return signInt(v.parts[index] - other.parts[index])
+		}
+	}
+	switch {
+	case len(v.pre) == 0 && len(other.pre) == 0:
+		return 0
+	case len(v.pre) == 0:
+		return 1
+	case len(other.pre) == 0:
+		return -1
+	}
+	limit := len(v.pre)
+	if len(other.pre) < limit {
+		limit = len(other.pre)
+	}
+	for index := 0; index < limit; index++ {
+		left, right := v.pre[index], other.pre[index]
+		leftNumber, leftErr := strconv.Atoi(left)
+		rightNumber, rightErr := strconv.Atoi(right)
+		switch {
+		case leftErr == nil && rightErr == nil:
+			if leftNumber != rightNumber {
+				return signInt(leftNumber - rightNumber)
+			}
+		case leftErr == nil:
+			return -1 // numeric identifiers have lower precedence
+		case rightErr == nil:
+			return 1
+		default:
+			if comparison := strings.Compare(left, right); comparison != 0 {
+				return comparison
+			}
+		}
+	}
+	switch {
+	case len(v.pre) == len(other.pre):
+		return 0
+	case len(v.pre) < len(other.pre):
+		return -1
+	default:
+		return 1
+	}
+}
+
+func signInt(value int) int {
+	switch {
+	case value < 0:
+		return -1
+	case value > 0:
+		return 1
+	default:
+		return 0
 	}
 }
 

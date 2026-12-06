@@ -324,9 +324,9 @@ JSON 字段跟随 CLI 自身版本，适配器/插件的变化不会泄漏到外
 ### 15.5 配置文件
 
 CLI 默认读取 `$HOME/tvbox-cli/config.yaml`，可用 `-c/--config` 覆盖。
-支持 `host`、`port`、`version`、`timeout`、`json`，以及可选的 `adb` 配置组：
+支持 `host`、`port`、`version`、`timeout`、`json`、`update_channel`，以及可选的 `adb` 配置组：
 `enabled`、`path`、`host`、`port`、`serial`、`timeout`、`wait`。
-优先级：默认值 < 配置文件 < `TVBOX_HOST` < 命令行参数。
+优先级：默认值 < 配置文件 < `TVBOX_HOST` / `TVCTL_UPDATE_CHANNEL` < 命令行参数。
 
 ### 15.6 ADB 选片层
 
@@ -358,11 +358,16 @@ cli search / play-result
 - `.github/workflows/release.yml` 在推送 `v*` tag 时运行测试并发布 Release。
 - `.github/workflows/build.yml` 在 `main` 推送时交叉编译并打包同样结构的压缩包，
   通过 `actions/upload-artifact` 上传 Actions Artifacts（不含 mock）。
-- `tvctl update [--check] [--force]` 是 `Local` 命令，不需要 `-host`：
-  1. 请求 `https://api.github.com/repos/dezhishen/tvbox-cli/releases/latest`
+- `tvctl update [--check] [--force] [--channel stable|preview]` 是 `NoClient` 命令，
+  不需要 `-host`，但会读取配置中的 `update_channel`：
+  1. stable 请求 `.../releases/latest`；preview 请求 `.../releases?per_page=100`
+     并选择语义化版本最高的非草稿发布
   2. 按 `runtime.GOOS/GOARCH` 选择 `.tar.gz` / `.zip` 资产
   3. 优先使用 GitHub asset `digest`，否则读取 `checksums.txt`，校验归档 SHA-256
   4. 只接受 `https://github.com/.../releases/download/...` 的下载地址
   5. 下载归档、解压出 `tvctl`，写入可执行文件同目录的临时文件后原子替换
      （Windows 写 `.new`，退出后替换）
-- `Command.Local` 让 CLI 在本地命令场景跳过 `tvbox.New`/host 校验。
+- `Command.Local` 让 CLI 在本地命令场景跳过 `tvbox.New`/host 校验；
+  `Command.NoClient` 仍读取配置但不创建 `tvbox.Client`（`update` 用它读取 `update_channel`）。
+- 更新通道：`stable` 使用 `/releases/latest`；`preview` 读取发布列表，过滤草稿，
+  按语义化版本选择最高发布（包含 `-preview/-rc/-beta`）。

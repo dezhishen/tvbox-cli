@@ -118,6 +118,7 @@ type DanmakuData struct {
 type UpdateData struct {
 	CurrentVersion string `json:"current_version"`
 	LatestVersion  string `json:"latest_version"`
+	Channel        string `json:"channel"`
 	UpToDate       bool   `json:"up_to_date"`
 	Updated        bool   `json:"updated"`
 	Asset          string `json:"asset"`

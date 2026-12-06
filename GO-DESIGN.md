@@ -250,6 +250,9 @@ tvctl -host 192.168.6.145 refresh player
 
 输出建议：`status` 打一行人类可读（`playing 29:02/1:05:05 Doctor X：白色黑手党时代 S01E09.mp4`），加 `-json` 输出原始结构给脚本用。完整退出码见 `skills/tvbox-cli/SKILL.md`（ADB 失败为 8）。
 
+自更新通道：`update --channel stable|preview`；预览通道读取 `/releases?per_page=100`，
+按语义化版本选择最高的非草稿发布，稳定通道仍使用 `/releases/latest`。
+
 ## 9. 测试（无需真机）
 
 用 `httptest.NewServer` 伪造 TVBox：

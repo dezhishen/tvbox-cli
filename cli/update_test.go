@@ -22,9 +22,17 @@ import (
 	tvbox "github.com/dezhishen/tvbox-cli/tvbox"
 )
 
+type releaseSpec struct {
+	Tag        string
+	Prerelease bool
+	Draft      bool
+}
+
 type updateServer struct {
 	server    *httptest.Server
 	tag       string
+	latestTag string
+	releases  []releaseSpec
 	assetName string
 	asset     []byte
 	checksum  string
@@ -33,24 +41,44 @@ type updateServer struct {
 
 func newUpdateServer(t *testing.T, tag, assetName string, asset []byte, checksum string) *updateServer {
 	t.Helper()
-	fixture := &updateServer{tag: tag, assetName: assetName, asset: asset, checksum: checksum}
+	fixture := &updateServer{
+		tag: tag, latestTag: tag, releases: []releaseSpec{{Tag: tag}},
+		assetName: assetName, asset: asset, checksum: checksum,
+	}
+	assets := func() []map[string]any {
+		return []map[string]any{
+			{
+				"name":                 assetName,
+				"browser_download_url": fixture.server.URL + "/download/" + assetName,
+			},
+			{
+				"name":                 "checksums.txt",
+				"browser_download_url": fixture.server.URL + "/download/checksums.txt",
+			},
+		}
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/dezhishen/tvbox-cli/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"tag_name": tag,
-			"html_url": "https://github.com/dezhishen/tvbox-cli/releases/tag/" + tag,
-			"assets": []map[string]any{
-				{
-					"name":                 assetName,
-					"browser_download_url": fixture.server.URL + "/download/" + assetName,
-				},
-				{
-					"name":                 "checksums.txt",
-					"browser_download_url": fixture.server.URL + "/download/checksums.txt",
-				},
-			},
+			"tag_name": fixture.latestTag,
+			"html_url": "https://github.com/dezhishen/tvbox-cli/releases/tag/" + fixture.latestTag,
+			"assets":   assets(),
 		})
+	})
+	mux.HandleFunc("/repos/dezhishen/tvbox-cli/releases", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		list := make([]map[string]any, 0, len(fixture.releases))
+		for _, release := range fixture.releases {
+			list = append(list, map[string]any{
+				"tag_name":   release.Tag,
+				"prerelease": release.Prerelease,
+				"draft":      release.Draft,
+				"html_url":   "https://github.com/dezhishen/tvbox-cli/releases/tag/" + release.Tag,
+				"assets":     assets(),
+			})
+		}
+		_ = json.NewEncoder(w).Encode(list)
 	})
 	mux.HandleFunc("/download/checksums.txt", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "%s  %s\n", fixture.checksum, assetName)
@@ -158,6 +186,128 @@ func TestUpdateCheckOnly(t *testing.T) {
 	content, _ := os.ReadFile(executable)
 	if string(content) != "old-binary" {
 		t.Fatalf("executable was modified during --check: %q", content)
+	}
+}
+
+func TestCompareVersionsPrerelease(t *testing.T) {
+	tests := []struct {
+		left, right string
+		want        int
+	}{
+		{"0.2.0-preview.2", "0.2.0-preview.1", 1},
+		{"0.2.0-preview.10", "0.2.0-preview.2", 1},
+		{"0.2.0", "0.2.0-preview.1", 1},
+		{"0.1.0", "0.2.0-preview.1", -1},
+		{"0.2.0-preview.1", "0.2.0-preview.1", 0},
+	}
+	for _, test := range tests {
+		if got := compareVersions(test.left, test.right); got != test.want {
+			t.Fatalf("compareVersions(%q, %q) = %d, want %d", test.left, test.right, got, test.want)
+		}
+	}
+}
+
+func TestUpdatePreviewChannel(t *testing.T) {
+	asset := tarGzWithBinary(t, []byte("preview-binary"))
+	fixture := newUpdateServer(t, "v0.1.0", "tvctl_linux_amd64.tar.gz", asset, testChecksum(asset))
+	fixture.releases = []releaseSpec{
+		{Tag: "v0.2.0-preview.1", Prerelease: true},
+		{Tag: "v0.2.0-preview.2", Prerelease: true},
+		{Tag: "v0.1.0"},
+		{Tag: "v0.3.0-preview.1", Prerelease: true, Draft: true},
+	}
+	executable := filepath.Join(t.TempDir(), "tvctl")
+	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	u := fixture.updater(t, executable)
+	u.currentVersion = "0.1.0"
+	u.channel = updateChannelStable
+	data, text, err := runUpdateWith(context.Background(), []string{"--check", "--channel", "preview"}, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := data.(UpdateData)
+	if update.Channel != updateChannelPreview || update.LatestVersion != "0.2.0-preview.2" {
+		t.Fatalf("unexpected preview update data: %+v", update)
+	}
+	if update.UpToDate || update.Updated {
+		t.Fatalf("unexpected preview update data: %+v", update)
+	}
+	if !strings.Contains(text, "0.2.0-preview.2") {
+		t.Fatalf("unexpected text: %s", text)
+	}
+	if fixture.downloads != 0 {
+		t.Fatalf("downloads = %d, want 0 for --check", fixture.downloads)
+	}
+}
+
+func TestUpdatePreviewChannelInstalls(t *testing.T) {
+	asset := tarGzWithBinary(t, []byte("preview-binary"))
+	fixture := newUpdateServer(t, "v0.1.0", "tvctl_linux_amd64.tar.gz", asset, testChecksum(asset))
+	fixture.releases = []releaseSpec{
+		{Tag: "v0.1.0"},
+		{Tag: "v0.2.0-preview.1", Prerelease: true},
+	}
+	executable := filepath.Join(t.TempDir(), "tvctl")
+	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	u := fixture.updater(t, executable)
+	u.currentVersion = "0.1.0"
+	data, _, err := runUpdateWith(context.Background(), []string{"--channel", "preview"}, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := data.(UpdateData)
+	if !update.Updated || update.Channel != updateChannelPreview || update.LatestVersion != "0.2.0-preview.1" {
+		t.Fatalf("unexpected preview update data: %+v", update)
+	}
+	content, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(content) != "preview-binary" {
+		t.Fatalf("executable = %q, want preview-binary", content)
+	}
+}
+
+func TestUpdatePreviewChannelFromUpdaterDefault(t *testing.T) {
+	asset := tarGzWithBinary(t, []byte("preview-binary"))
+	fixture := newUpdateServer(t, "v0.1.0", "tvctl_linux_amd64.tar.gz", asset, testChecksum(asset))
+	fixture.releases = []releaseSpec{
+		{Tag: "v0.1.0"},
+		{Tag: "v0.2.0-preview.1", Prerelease: true},
+	}
+	executable := filepath.Join(t.TempDir(), "tvctl")
+	if err := os.WriteFile(executable, []byte("old-binary"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	u := fixture.updater(t, executable)
+	u.currentVersion = "0.1.0"
+	u.channel = updateChannelPreview
+	data, _, err := runUpdateWith(context.Background(), []string{"--check"}, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update := data.(UpdateData)
+	if update.Channel != updateChannelPreview || update.LatestVersion != "0.2.0-preview.1" {
+		t.Fatalf("unexpected preview update data: %+v", update)
+	}
+}
+
+func TestParseUpdateChannel(t *testing.T) {
+	if _, _, channel, err := parseUpdateArgs([]string{"--preview"}); err != nil || channel != updateChannelPreview {
+		t.Fatalf("channel=%q err=%v", channel, err)
+	}
+	if _, _, channel, err := parseUpdateArgs([]string{"--channel=stable"}); err != nil || channel != updateChannelStable {
+		t.Fatalf("channel=%q err=%v", channel, err)
+	}
+	if _, _, _, err := parseUpdateArgs([]string{"--channel", "nope"}); err == nil {
+		t.Fatal("invalid channel should fail")
 	}
 }
 

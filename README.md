@@ -40,6 +40,8 @@ sudo install -m 0755 tvctl /usr/local/bin/tvctl
 # 自更新（只从 GitHub Release 下载并解压/校验）
 ./tvctl update --check
 ./tvctl update
+./tvctl update --check --channel preview
+./tvctl update --channel preview
 
 # 使用
 ./tvctl -host 192.168.6.145 status
@@ -58,6 +60,7 @@ cat > ~/tvbox-cli/config.yaml <<'YAML'
 host: 192.168.6.145
 timeout: 5s
 json: false
+update_channel: stable
 adb:
   enabled: true
   path: adb
@@ -67,6 +70,9 @@ YAML
 ./tvctl status
 ./tvctl -c ./other.yaml status
 ```
+
+`update --channel preview` 会把预发布版纳入候选；稳定通道仍只看 GitHub `/releases/latest`。
+也可在配置中写 `update_channel: preview`，或用环境变量 `TVCTL_UPDATE_CHANNEL=preview`。
 
 开发调试可本地 `go build -o tvctl .`，但这不是安装方式。
 `main` 分支推送会触发 GitHub Actions 的 `build` workflow，交叉编译并上传

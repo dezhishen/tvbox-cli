@@ -198,7 +198,7 @@ func settingsFromContext(ctx context.Context) settings {
 	if env := commandEnvFrom(ctx); env != nil {
 		return env.Settings
 	}
-	return settings{ADB: defaultADBConfig()}
+	return settings{ADB: defaultADBConfig(), UpdateChannel: defaultUpdateChannel}
 }
 
 type playResultMode string
@@ -814,10 +814,10 @@ func formatSelfVersion(data SelfVersionData) string {
 
 func registerUpdate(registry *tvbox.Registry) error {
 	return registry.RegisterCommand(tvbox.Command{
-		Name:    "update",
-		Usage:   "update [--check] [--force]",
-		Summary: "从 GitHub Release 检查并安装最新版",
-		Local:   true,
+		Name:     "update",
+		Usage:    "update [--check] [--force] [--channel stable|preview]",
+		Summary:  "从 GitHub Release 检查并安装指定通道的最新版",
+		NoClient: true,
 		Run: func(ctx context.Context, _ *tvbox.Client, args []string) (any, string, error) {
 			return runUpdate(ctx, args)
 		},
